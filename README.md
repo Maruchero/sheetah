@@ -12,6 +12,40 @@ This application is designed to solve a specific problem: there is currently no 
 * **Language & Build:** C++20, CMake, Ninja
 * **UI & Rendering:** GTK4 (`gtkmm-4.0` + `libadwaita`) and `poppler-glib`
 
+## Building
+
+### Prerequisites (Ubuntu 24.04 LTS)
+
+Install the build toolchain and development libraries (tested with GCC 13.3.0, `gtkmm-4.0` 4.10.0, `libadwaita-1` 1.5.0, and `poppler-glib` 24.02.0):
+
+```bash
+sudo apt update
+sudo apt install build-essential cmake ninja-build pkg-config \
+  libgtkmm-4.0-dev libadwaita-1-dev libpoppler-glib-dev
+```
+
+*(Optional: install `clangd` for editor/IDE autocompletion via `build/debug/compile_commands.json`.)*
+
+### Configure, Build, and Run
+
+**Debug (with AddressSanitizer & UndefinedBehaviorSanitizer):**
+
+```bash
+cmake --preset debug
+cmake --build --preset debug
+LSAN_OPTIONS=suppressions=lsan.supp ./build/debug/sheetah
+```
+
+`lsan.supp` suppresses known one-time allocations inside GTK4, `libadwaita`, and system font/graphics libraries while keeping leak checks active for Sheetah's own code.
+
+**Release:**
+
+```bash
+cmake --preset release
+cmake --build --preset release
+./build/release/sheetah
+```
+
 ## Status
 
 In active development (targeting v0.1). See [docs/ROADMAP.md](docs/ROADMAP.md) for the full versioned plan and development details.
