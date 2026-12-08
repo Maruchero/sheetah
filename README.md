@@ -11,17 +11,18 @@ This application is designed to solve a specific problem: there is currently no 
 * **Platform:** Linux (developed and tested on Ubuntu 24.04 LTS / GNOME Wayland)
 * **Language & Build:** C++20, CMake, Ninja
 * **UI & Rendering:** GTK4 (`gtkmm-4.0` + `libadwaita`) and `poppler-glib`
+* **Configuration:** YAML (`yaml-cpp`)
 
 ## Building
 
 ### Prerequisites (Ubuntu 24.04 LTS)
 
-Install the build toolchain and development libraries (tested with GCC 13.3.0, `gtkmm-4.0` 4.10.0, `libadwaita-1` 1.5.0, and `poppler-glib` 24.02.0):
+Install the build toolchain and development libraries (tested with GCC 13.3.0, `gtkmm-4.0` 4.10.0, `libadwaita-1` 1.5.0, `poppler-glib` 24.02.0, and `yaml-cpp` 0.8.0):
 
 ```bash
 sudo apt update
 sudo apt install build-essential cmake ninja-build pkg-config \
-  libgtkmm-4.0-dev libadwaita-1-dev libpoppler-glib-dev
+  libgtkmm-4.0-dev libadwaita-1-dev libpoppler-glib-dev libyaml-cpp-dev
 ```
 
 *(Optional: install `clangd` for editor/IDE autocompletion via `build/debug/compile_commands.json`.)*

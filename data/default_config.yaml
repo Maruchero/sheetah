@@ -1,0 +1,6 @@
+# Sheetah configuration file
+
+library:
+  # Directory scanned for PDF sheet music files.
+  # Supports ~ and environment variables (e.g. $HOME, ${XDG_MUSIC_DIR}).
+  scores_path: "$HOME/Music"

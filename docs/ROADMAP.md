@@ -24,6 +24,7 @@
 * **Build System:** **CMake** + **Ninja** with `CMakePresets.json` (`debug` with sanitizers, `release`) and `compile_commands.json` exported for `clangd`.
 * **UI Toolkit:** **GTK4** via **`gtkmm-4.0`** (type-safe C++ bindings) combined with **`libadwaita`** (thin C/RAII integration for modern GNOME theming, automatic light/dark mode, headerbars, and future dialogs/toasts/split views).
 * **PDF Rendering:** **`poppler-glib`** (rendered to Cairo/GTK surfaces).
+* **Configuration:** **YAML** via **`yaml-cpp`** (default template in `data/default_config.yaml`).
 * **Future Computer Vision Stack (v0.4):** C++ **OpenCV** + **MediaPipe / ONNX Runtime** running on a dedicated worker thread.
 
 ### 5. Architecture & Glitch-Free Rules

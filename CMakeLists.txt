@@ -15,6 +15,19 @@ find_package(PkgConfig REQUIRED)
 pkg_check_modules(GTKMM REQUIRED IMPORTED_TARGET gtkmm-4.0)
 pkg_check_modules(LIBADWAITA REQUIRED IMPORTED_TARGET libadwaita-1)
 pkg_check_modules(POPPLER REQUIRED IMPORTED_TARGET poppler-glib)
+pkg_check_modules(YAML_CPP REQUIRED IMPORTED_TARGET yaml-cpp)
+
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
+  "${CMAKE_CURRENT_SOURCE_DIR}/data/default_config.yaml"
+)
+file(READ "${CMAKE_CURRENT_SOURCE_DIR}/data/default_config.yaml"
+  SHEETAH_DEFAULT_CONFIG_YAML
+)
+configure_file(
+  "${CMAKE_CURRENT_SOURCE_DIR}/cmake/DefaultConfig.hpp.in"
+  "${CMAKE_CURRENT_BINARY_DIR}/generated/core/DefaultConfig.hpp"
+  @ONLY
+)
 
 add_library(sheetah_warnings INTERFACE)
 target_compile_options(sheetah_warnings INTERFACE
@@ -23,12 +36,28 @@ target_compile_options(sheetah_warnings INTERFACE
   -Wpedantic
 )
 
+add_library(sheetah_core STATIC
+  src/core/AppConfig.cpp
+  src/core/ScoreLibrary.cpp
+)
+target_include_directories(sheetah_core PUBLIC
+  "${CMAKE_CURRENT_SOURCE_DIR}/src"
+  "${CMAKE_CURRENT_BINARY_DIR}/generated"
+)
+target_link_libraries(sheetah_core
+  PRIVATE
+    sheetah_warnings
+    PkgConfig::YAML_CPP
+)
+
 add_executable(sheetah
   src/main.cpp
+  src/ui/MainWindow.cpp
 )
 target_link_libraries(sheetah
   PRIVATE
     sheetah_warnings
+    sheetah_core
     PkgConfig::GTKMM
     PkgConfig::LIBADWAITA
     PkgConfig::POPPLER

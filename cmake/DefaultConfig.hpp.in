@@ -1,0 +1,12 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+#pragma once
+
+#include <string_view>
+
+namespace sheetah::core {
+
+inline constexpr std::string_view kDefaultConfigYaml =
+    R"SHEETAH_CFG(@SHEETAH_DEFAULT_CONFIG_YAML@)SHEETAH_CFG";
+
+}  // namespace sheetah::core
