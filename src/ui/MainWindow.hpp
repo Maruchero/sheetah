@@ -6,13 +6,18 @@
 #include <gtkmm.h>
 
 #include <filesystem>
+#include <memory>
+#include <vector>
 
 #include "core/AppConfig.hpp"
+#include "core/DocumentState.hpp"
 #include "core/ScoreLibrary.hpp"
+#include "pdf/PdfRenderer.hpp"
+#include "ui/PdfView.hpp"
 
 namespace sheetah::ui {
 
-/// Main application window displaying available PDF scores from the configured folder.
+/// Main application window switching between the score list and single-page PDF viewer.
 class MainWindow {
  public:
   MainWindow(Gtk::Application& app,
@@ -31,7 +36,32 @@ class MainWindow {
  private:
   static void onWindowDestroyed(MainWindow* self);
 
+  void openScore(const core::ScoreEntry& entry);
+  void showLibrary();
+  void goPrevPage();
+  void goNextPage();
+  void updateNavigationUi();
+  [[nodiscard]] bool isViewerActive() const;
+
+  void onDocumentOpened(bool ok, std::vector<core::PageSizePt> pageSizes);
+  void onPageRendered();
+  bool onKeyPressed(guint keyval, guint keycode, Gdk::ModifierType state);
+
+  std::filesystem::path scoresPath_;
+  std::vector<core::ScoreEntry> scores_;
+  core::DocumentState documentState_;
+  std::unique_ptr<pdf::PdfRenderer> pdfRenderer_;
+
   AdwApplicationWindow* window_ = nullptr;
+  AdwWindowTitle* titleWidget_ = nullptr;
+  AdwStatusPage* errorPage_ = nullptr;
+  Gtk::Stack* stack_ = nullptr;
+  Gtk::Button* backButton_ = nullptr;
+  Gtk::Box* navBox_ = nullptr;
+  Gtk::Button* prevButton_ = nullptr;
+  Gtk::Button* nextButton_ = nullptr;
+  Gtk::Label* pageLabel_ = nullptr;
+  PdfView* pdfView_ = nullptr;
 };
 
 }  // namespace sheetah::ui

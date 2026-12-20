@@ -1,0 +1,16 @@
+# Sheetah — Keyboard Shortcuts
+
+## Score List (Library)
+
+| Shortcut | Action |
+| :--- | :--- |
+| `Up` / `Down` | Move selection |
+| `Enter` / `Space` | Open selected score |
+
+## Score Viewer
+
+| Shortcut | Action |
+| :--- | :--- |
+| `Right` / `Page_Down` | Next page |
+| `Left` / `Page_Up` | Previous page |
+| `Esc` / `Alt+Left` | Return to score list |

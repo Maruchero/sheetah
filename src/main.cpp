@@ -2,7 +2,6 @@
 
 #include <adwaita.h>
 #include <gtkmm.h>
-#include <poppler.h>
 
 #include <memory>
 
@@ -11,9 +10,6 @@
 #include "ui/MainWindow.hpp"
 
 int main(int argc, char* argv[]) {
-  // Keep poppler-glib linked for the upcoming PDF viewer step.
-  (void)poppler_get_version();
-
   auto app = Gtk::Application::create("io.github.maruchero.Sheetah");
   std::unique_ptr<sheetah::ui::MainWindow> mainWindow;
 

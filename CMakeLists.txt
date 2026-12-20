@@ -12,6 +12,7 @@ set(CMAKE_CXX_EXTENSIONS OFF)
 set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 
 find_package(PkgConfig REQUIRED)
+find_package(Threads REQUIRED)
 pkg_check_modules(GTKMM REQUIRED IMPORTED_TARGET gtkmm-4.0)
 pkg_check_modules(LIBADWAITA REQUIRED IMPORTED_TARGET libadwaita-1)
 pkg_check_modules(POPPLER REQUIRED IMPORTED_TARGET poppler-glib)
@@ -38,6 +39,7 @@ target_compile_options(sheetah_warnings INTERFACE
 
 add_library(sheetah_core STATIC
   src/core/AppConfig.cpp
+  src/core/DocumentState.cpp
   src/core/ScoreLibrary.cpp
 )
 target_include_directories(sheetah_core PUBLIC
@@ -50,15 +52,32 @@ target_link_libraries(sheetah_core
     PkgConfig::YAML_CPP
 )
 
+add_library(sheetah_pdf STATIC
+  src/pdf/PdfRenderer.cpp
+)
+target_include_directories(sheetah_pdf PUBLIC
+  "${CMAKE_CURRENT_SOURCE_DIR}/src"
+)
+target_link_libraries(sheetah_pdf
+  PUBLIC
+    sheetah_core
+    PkgConfig::GTKMM
+  PRIVATE
+    sheetah_warnings
+    PkgConfig::POPPLER
+    Threads::Threads
+)
+
 add_executable(sheetah
   src/main.cpp
   src/ui/MainWindow.cpp
+  src/ui/PdfView.cpp
 )
 target_link_libraries(sheetah
   PRIVATE
     sheetah_warnings
     sheetah_core
+    sheetah_pdf
     PkgConfig::GTKMM
     PkgConfig::LIBADWAITA
-    PkgConfig::POPPLER
 )

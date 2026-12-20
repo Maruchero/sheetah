@@ -2,28 +2,82 @@
 
 #include "ui/MainWindow.hpp"
 
+#include <gdk/gdkkeysyms.h>
+
 #include <string>
+#include <utility>
 
 namespace sheetah::ui {
 
 MainWindow::MainWindow(Gtk::Application& app,
                        const std::filesystem::path& configPath,
                        const core::AppConfig& config,
-                       const core::LibraryScanResult& scanResult) {
+                       const core::LibraryScanResult& scanResult)
+    : scoresPath_(config.scoresPath),
+      scores_(scanResult.entries),
+      pdfRenderer_(std::make_unique<pdf::PdfRenderer>()) {
+  pdfRenderer_->setCallbacks(
+      [this](bool ok, std::vector<core::PageSizePt> pageSizes) {
+        onDocumentOpened(ok, std::move(pageSizes));
+      },
+      [this]() { onPageRendered(); });
+
   GtkWidget* win = adw_application_window_new(GTK_APPLICATION(app.gobj()));
   window_ = ADW_APPLICATION_WINDOW(win);
-  gtk_window_set_default_size(GTK_WINDOW(window_), 1000, 700);
+  gtk_window_set_default_size(GTK_WINDOW(window_), 925, 700);
 
   g_signal_connect_swapped(window_, "destroy",
                            G_CALLBACK(&MainWindow::onWindowDestroyed), this);
 
   GtkWidget* toolbarView = adw_toolbar_view_new();
   GtkWidget* headerBar = adw_header_bar_new();
-  GtkWidget* titleWidget =
-      adw_window_title_new("Sheetah", config.scoresPath.string().c_str());
-  adw_header_bar_set_title_widget(ADW_HEADER_BAR(headerBar), titleWidget);
+
+  titleWidget_ =
+      ADW_WINDOW_TITLE(adw_window_title_new("Sheetah", scoresPath_.string().c_str()));
+  adw_header_bar_set_title_widget(ADW_HEADER_BAR(headerBar),
+                                  GTK_WIDGET(titleWidget_));
+
+  backButton_ = Gtk::make_managed<Gtk::Button>();
+  backButton_->set_icon_name("go-previous-symbolic");
+  backButton_->set_tooltip_text("Back to scores (Esc)");
+  backButton_->set_visible(false);
+  backButton_->signal_clicked().connect(
+      sigc::mem_fun(*this, &MainWindow::showLibrary));
+  adw_header_bar_pack_start(ADW_HEADER_BAR(headerBar),
+                            GTK_WIDGET(backButton_->gobj()));
+
+  navBox_ = Gtk::make_managed<Gtk::Box>(Gtk::Orientation::HORIZONTAL, 6);
+  navBox_->set_visible(false);
+
+  prevButton_ = Gtk::make_managed<Gtk::Button>();
+  prevButton_->set_icon_name("go-previous-symbolic");
+  prevButton_->set_tooltip_text("Previous page (Left / Page Up)");
+  prevButton_->signal_clicked().connect(
+      sigc::mem_fun(*this, &MainWindow::goPrevPage));
+
+  pageLabel_ = Gtk::make_managed<Gtk::Label>("Page 0 / 0");
+  pageLabel_->add_css_class("numeric");
+  pageLabel_->set_margin_start(4);
+  pageLabel_->set_margin_end(4);
+
+  nextButton_ = Gtk::make_managed<Gtk::Button>();
+  nextButton_->set_icon_name("go-next-symbolic");
+  nextButton_->set_tooltip_text("Next page (Right / Page Down)");
+  nextButton_->signal_clicked().connect(
+      sigc::mem_fun(*this, &MainWindow::goNextPage));
+
+  navBox_->append(*prevButton_);
+  navBox_->append(*pageLabel_);
+  navBox_->append(*nextButton_);
+  adw_header_bar_pack_end(ADW_HEADER_BAR(headerBar),
+                          GTK_WIDGET(navBox_->gobj()));
+
   adw_toolbar_view_add_top_bar(ADW_TOOLBAR_VIEW(toolbarView), headerBar);
 
+  stack_ = Gtk::make_managed<Gtk::Stack>();
+  stack_->set_transition_type(Gtk::StackTransitionType::SLIDE_LEFT_RIGHT);
+
+  // Library page
   auto* scrolled = Gtk::make_managed<Gtk::ScrolledWindow>();
   scrolled->set_policy(Gtk::PolicyType::NEVER, Gtk::PolicyType::AUTOMATIC);
 
@@ -36,14 +90,14 @@ MainWindow::MainWindow(Gtk::Application& app,
       adw_status_page_set_title(ADW_STATUS_PAGE(status),
                                 "Scores folder not found");
       const std::string description =
-          "Checked: " + config.scoresPath.string() +
+          "Checked: " + scoresPath_.string() +
           "\nConfig file: " + configPath.string();
       adw_status_page_set_description(ADW_STATUS_PAGE(status),
                                       description.c_str());
     } else {
       adw_status_page_set_title(ADW_STATUS_PAGE(status), "No PDF files found");
       const std::string description =
-          "No .pdf files were found in " + config.scoresPath.string();
+          "No .pdf files were found in " + scoresPath_.string();
       adw_status_page_set_description(ADW_STATUS_PAGE(status),
                                       description.c_str());
     }
@@ -58,7 +112,7 @@ MainWindow::MainWindow(Gtk::Application& app,
     container->set_margin_start(16);
     container->set_margin_end(16);
 
-    const std::size_t count = scanResult.entries.size();
+    const std::size_t count = scores_.size();
     const std::string countText =
         std::to_string(count) + (count == 1 ? " PDF file" : " PDF files");
     auto* countLabel = Gtk::make_managed<Gtk::Label>(countText);
@@ -68,9 +122,10 @@ MainWindow::MainWindow(Gtk::Application& app,
 
     auto* listBox = Gtk::make_managed<Gtk::ListBox>();
     listBox->set_selection_mode(Gtk::SelectionMode::SINGLE);
+    listBox->set_activate_on_single_click(true);
     listBox->add_css_class("boxed-list");
 
-    for (const auto& entry : scanResult.entries) {
+    for (const auto& entry : scores_) {
       auto* label = Gtk::make_managed<Gtk::Label>();
       label->set_text(entry.fileName);
       label->set_xalign(0.0f);
@@ -81,17 +136,50 @@ MainWindow::MainWindow(Gtk::Application& app,
       label->set_margin_end(16);
 
       auto* row = Gtk::make_managed<Gtk::ListBoxRow>();
+      row->set_activatable(true);
       row->set_child(*label);
       listBox->append(*row);
     }
+
+    listBox->signal_row_activated().connect([this](Gtk::ListBoxRow* row) {
+      if (row == nullptr) {
+        return;
+      }
+      const int index = row->get_index();
+      if (index >= 0 && static_cast<std::size_t>(index) < scores_.size()) {
+        openScore(scores_[static_cast<std::size_t>(index)]);
+      }
+    });
 
     container->append(*listBox);
     adw_clamp_set_child(ADW_CLAMP(clamp), GTK_WIDGET(container->gobj()));
   }
 
   gtk_scrolled_window_set_child(GTK_SCROLLED_WINDOW(scrolled->gobj()), clamp);
+  stack_->add(*scrolled, "library");
+
+  // Viewer page
+  pdfView_ = Gtk::make_managed<PdfView>(documentState_, *pdfRenderer_);
+  stack_->add(*pdfView_, "viewer");
+
+  // Error page (for unreadable/invalid PDFs)
+  GtkWidget* errorWidget = adw_status_page_new();
+  errorPage_ = ADW_STATUS_PAGE(errorWidget);
+  adw_status_page_set_title(errorPage_, "Could not open PDF");
+  adw_status_page_set_icon_name(errorPage_, "dialog-error-symbolic");
+  gtk_stack_add_named(stack_->gobj(), errorWidget, "error");
+
+  stack_->set_visible_child("library");
+
+  auto keyController = Gtk::EventControllerKey::create();
+  keyController->set_propagation_phase(Gtk::PropagationPhase::CAPTURE);
+  keyController->signal_key_pressed().connect(
+      sigc::mem_fun(*this, &MainWindow::onKeyPressed), false);
+  gtk_widget_add_controller(GTK_WIDGET(window_),
+                            GTK_EVENT_CONTROLLER(keyController->gobj_copy()));
+
   adw_toolbar_view_set_content(ADW_TOOLBAR_VIEW(toolbarView),
-                               GTK_WIDGET(scrolled->gobj()));
+                               GTK_WIDGET(stack_->gobj()));
   adw_application_window_set_content(window_, toolbarView);
 }
 
@@ -100,6 +188,7 @@ MainWindow::~MainWindow() {
     gtk_window_destroy(GTK_WINDOW(window_));
     window_ = nullptr;
   }
+  pdfRenderer_.reset();
 }
 
 void MainWindow::present() {
@@ -110,6 +199,139 @@ void MainWindow::present() {
 
 void MainWindow::onWindowDestroyed(MainWindow* self) {
   self->window_ = nullptr;
+}
+
+void MainWindow::openScore(const core::ScoreEntry& entry) {
+  documentState_.clear();
+  adw_window_title_set_title(titleWidget_, entry.fileName.c_str());
+  adw_window_title_set_subtitle(titleWidget_, "Loading...");
+  backButton_->set_visible(true);
+  navBox_->set_visible(true);
+  updateNavigationUi();
+
+  stack_->set_visible_child("viewer");
+  pdfRenderer_->openDocument(entry.filePath);
+}
+
+void MainWindow::showLibrary() {
+  documentState_.clear();
+  pdfRenderer_->closeDocument();
+  pdfView_->queue_draw();
+
+  backButton_->set_visible(false);
+  navBox_->set_visible(false);
+  adw_window_title_set_title(titleWidget_, "Sheetah");
+  adw_window_title_set_subtitle(titleWidget_, scoresPath_.string().c_str());
+  stack_->set_visible_child("library");
+}
+
+void MainWindow::goPrevPage() {
+  if (!isViewerActive() || !documentState_.prevPage()) {
+    return;
+  }
+  updateNavigationUi();
+  pdfView_->requestCurrentRender();
+  pdfView_->queue_draw();
+}
+
+void MainWindow::goNextPage() {
+  if (!isViewerActive() || !documentState_.nextPage()) {
+    return;
+  }
+  updateNavigationUi();
+  pdfView_->requestCurrentRender();
+  pdfView_->queue_draw();
+}
+
+void MainWindow::updateNavigationUi() {
+  if (!documentState_.hasDocument()) {
+    pageLabel_->set_text("Page 0 / 0");
+    prevButton_->set_sensitive(false);
+    nextButton_->set_sensitive(false);
+    return;
+  }
+
+  const std::size_t current = documentState_.currentPageIndex() + 1;
+  const std::size_t total = documentState_.pageCount();
+  pageLabel_->set_text("Page " + std::to_string(current) + " / " +
+                       std::to_string(total));
+  prevButton_->set_sensitive(documentState_.canGoPrev());
+  nextButton_->set_sensitive(documentState_.canGoNext());
+}
+
+bool MainWindow::isViewerActive() const {
+  return stack_ != nullptr && stack_->get_visible_child_name() == "viewer";
+}
+
+void MainWindow::onDocumentOpened(bool ok,
+                                  std::vector<core::PageSizePt> pageSizes) {
+  if (!ok || pageSizes.empty()) {
+    documentState_.clear();
+    navBox_->set_visible(false);
+    adw_window_title_set_subtitle(titleWidget_, "");
+    adw_status_page_set_description(
+        errorPage_,
+        "The selected file is unreadable, empty, or password-protected.");
+    stack_->set_visible_child("error");
+    return;
+  }
+
+  documentState_.setPages(std::move(pageSizes));
+  adw_window_title_set_subtitle(titleWidget_, "");
+  navBox_->set_visible(true);
+  updateNavigationUi();
+  stack_->set_visible_child("viewer");
+  pdfView_->requestCurrentRender();
+  pdfView_->queue_draw();
+}
+
+void MainWindow::onPageRendered() {
+  pdfView_->queue_draw();
+}
+
+bool MainWindow::onKeyPressed(guint keyval,
+                              guint keycode,
+                              Gdk::ModifierType state) {
+  (void)keycode;
+
+  const auto visible = stack_->get_visible_child_name();
+  if (visible != "viewer" && visible != "error") {
+    return false;
+  }
+
+  const auto blockedMods =
+      Gdk::ModifierType::CONTROL_MASK | Gdk::ModifierType::SUPER_MASK;
+  if ((state & blockedMods) != Gdk::ModifierType{}) {
+    return false;
+  }
+
+  if (keyval == GDK_KEY_Escape ||
+      (keyval == GDK_KEY_Left &&
+       (state & Gdk::ModifierType::ALT_MASK) != Gdk::ModifierType{})) {
+    showLibrary();
+    return true;
+  }
+
+  if ((state & Gdk::ModifierType::ALT_MASK) != Gdk::ModifierType{}) {
+    return false;
+  }
+
+  if (visible != "viewer") {
+    return false;
+  }
+
+  switch (keyval) {
+    case GDK_KEY_Right:
+    case GDK_KEY_Page_Down:
+      goNextPage();
+      return true;
+    case GDK_KEY_Left:
+    case GDK_KEY_Page_Up:
+      goPrevPage();
+      return true;
+    default:
+      return false;
+  }
 }
 
 }  // namespace sheetah::ui
