@@ -38,6 +38,7 @@ target_compile_options(sheetah_warnings INTERFACE
 )
 
 add_library(sheetah_core STATIC
+  src/core/Annotations.cpp
   src/core/AppConfig.cpp
   src/core/DocumentState.cpp
   src/core/ScoreLibrary.cpp

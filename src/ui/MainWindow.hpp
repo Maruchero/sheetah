@@ -9,6 +9,7 @@
 #include <memory>
 #include <vector>
 
+#include "core/Annotations.hpp"
 #include "core/AppConfig.hpp"
 #include "core/DocumentState.hpp"
 #include "core/ScoreLibrary.hpp"
@@ -50,6 +51,7 @@ class MainWindow {
   std::filesystem::path scoresPath_;
   std::vector<core::ScoreEntry> scores_;
   core::DocumentState documentState_;
+  core::DocumentAnnotations annotations_;
   std::unique_ptr<pdf::PdfRenderer> pdfRenderer_;
 
   AdwApplicationWindow* window_ = nullptr;

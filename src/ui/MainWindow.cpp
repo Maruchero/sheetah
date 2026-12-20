@@ -159,7 +159,8 @@ MainWindow::MainWindow(Gtk::Application& app,
   stack_->add(*scrolled, "library");
 
   // Viewer page
-  pdfView_ = Gtk::make_managed<PdfView>(documentState_, *pdfRenderer_);
+  pdfView_ =
+      Gtk::make_managed<PdfView>(documentState_, annotations_, *pdfRenderer_);
   stack_->add(*pdfView_, "viewer");
 
   // Error page (for unreadable/invalid PDFs)
@@ -202,6 +203,8 @@ void MainWindow::onWindowDestroyed(MainWindow* self) {
 }
 
 void MainWindow::openScore(const core::ScoreEntry& entry) {
+  pdfView_->cancelActiveStroke();
+  annotations_.clear();
   documentState_.clear();
   adw_window_title_set_title(titleWidget_, entry.fileName.c_str());
   adw_window_title_set_subtitle(titleWidget_, "Loading...");
@@ -214,6 +217,8 @@ void MainWindow::openScore(const core::ScoreEntry& entry) {
 }
 
 void MainWindow::showLibrary() {
+  pdfView_->cancelActiveStroke();
+  annotations_.clear();
   documentState_.clear();
   pdfRenderer_->closeDocument();
   pdfView_->queue_draw();
@@ -226,7 +231,11 @@ void MainWindow::showLibrary() {
 }
 
 void MainWindow::goPrevPage() {
-  if (!isViewerActive() || !documentState_.prevPage()) {
+  if (!isViewerActive()) {
+    return;
+  }
+  pdfView_->finishActiveStroke();
+  if (!documentState_.prevPage()) {
     return;
   }
   updateNavigationUi();
@@ -235,7 +244,11 @@ void MainWindow::goPrevPage() {
 }
 
 void MainWindow::goNextPage() {
-  if (!isViewerActive() || !documentState_.nextPage()) {
+  if (!isViewerActive()) {
+    return;
+  }
+  pdfView_->finishActiveStroke();
+  if (!documentState_.nextPage()) {
     return;
   }
   updateNavigationUi();
@@ -266,6 +279,8 @@ bool MainWindow::isViewerActive() const {
 void MainWindow::onDocumentOpened(bool ok,
                                   std::vector<core::PageSizePt> pageSizes) {
   if (!ok || pageSizes.empty()) {
+    pdfView_->cancelActiveStroke();
+    annotations_.clear();
     documentState_.clear();
     navBox_->set_visible(false);
     adw_window_title_set_subtitle(titleWidget_, "");

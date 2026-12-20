@@ -4,27 +4,67 @@
 
 #include <gtkmm.h>
 
+#include <cstddef>
+#include <optional>
+
+#include "core/Annotations.hpp"
 #include "core/DocumentState.hpp"
+#include "core/Geometry.hpp"
 #include "pdf/PdfRenderer.hpp"
 
 namespace sheetah::ui {
 
-/// Canvas widget that displays the active PDF page auto-fitted to the viewport.
+/// Canvas widget that displays the active PDF page and a separate freehand ink layer.
 class PdfView : public Gtk::DrawingArea {
  public:
   PdfView(const core::DocumentState& documentState,
+          core::DocumentAnnotations& annotations,
           pdf::PdfRenderer& renderer);
 
   void requestCurrentRender();
+  void finishActiveStroke();
+  void cancelActiveStroke();
 
  private:
+  struct PageRect {
+    double drawX = 0.0;
+    double drawY = 0.0;
+    double drawW = 0.0;
+    double drawH = 0.0;
+    double fitScale = 1.0;
+    int availW = 0;
+    int availH = 0;
+    core::PageSizePt pageSize;
+  };
+
   static constexpr int kPagePaddingPx = 16;
+  static constexpr double kMinPointSpacingPt = 0.5;
+
+  [[nodiscard]] std::optional<PageRect> computePageRect(int width,
+                                                        int height) const;
+  [[nodiscard]] core::PointPt widgetToPagePoint(double widgetX,
+                                                double widgetY,
+                                                const PageRect& rect) const;
 
   void onResize(int width, int height);
   void onDraw(const Cairo::RefPtr<Cairo::Context>& cr, int width, int height);
 
+  void onDragBegin(double startX, double startY);
+  void onDragUpdate(double offsetX, double offsetY);
+  void onDragEnd(double offsetX, double offsetY);
+  void onDragCancel(Gdk::EventSequence* sequence);
+  void appendPointToActiveStroke(double widgetX, double widgetY);
+
   const core::DocumentState& documentState_;
+  core::DocumentAnnotations& annotations_;
   pdf::PdfRenderer& renderer_;
+
+  core::StrokeStyle defaultPenStyle_;
+  bool isDrawing_ = false;
+  std::size_t activePageIndex_ = 0;
+  double dragStartX_ = 0.0;
+  double dragStartY_ = 0.0;
+  core::Stroke activeStroke_;
 };
 
 }  // namespace sheetah::ui
