@@ -3,6 +3,7 @@
 #include "ui/PdfView.hpp"
 
 #include <cairo.h>
+#include <glib.h>
 
 #include <algorithm>
 #include <cmath>
@@ -11,6 +12,106 @@
 namespace sheetah::ui {
 
 namespace {
+
+// Reference A4 page diagonal (sqrt(595^2 + 842^2) pt) so stroke thickness and
+// point spacing look consistent across standard and oversized-page PDFs.
+constexpr double kReferencePageDiagonalPt = 1031.14;
+
+double pageScaleForSize(core::PageSizePt pageSize) {
+  const double diag = std::hypot(pageSize.width, pageSize.height);
+  return diag > 0.0 ? diag / kReferencePageDiagonalPt : 1.0;
+}
+
+GdkCursor* createPenCursor(const core::StrokeStyle& penStyle) {
+  constexpr int kSize = 24;
+  constexpr int kHotspotX = 2;
+  constexpr int kHotspotY = 22;
+
+  GdkCursor* fallback = gdk_cursor_new_from_name("crosshair", nullptr);
+
+  cairo_surface_t* surface =
+      cairo_image_surface_create(CAIRO_FORMAT_ARGB32, kSize, kSize);
+  if (cairo_surface_status(surface) != CAIRO_STATUS_SUCCESS) {
+    cairo_surface_destroy(surface);
+    return fallback;
+  }
+
+  cairo_t* cr = cairo_create(surface);
+  cairo_set_line_join(cr, CAIRO_LINE_JOIN_ROUND);
+  cairo_set_line_cap(cr, CAIRO_LINE_CAP_ROUND);
+
+  auto tracePenOutline = [&]() {
+    cairo_move_to(cr, 2.0, 22.0);
+    cairo_line_to(cr, 8.5, 20.0);
+    cairo_line_to(cr, 21.0, 7.5);
+    cairo_line_to(cr, 16.5, 3.0);
+    cairo_line_to(cr, 4.0, 15.5);
+    cairo_close_path(cr);
+  };
+
+  // White outer halo so the cursor stays readable over black staff lines.
+  tracePenOutline();
+  cairo_set_source_rgba(cr, 1.0, 1.0, 1.0, 0.95);
+  cairo_set_line_width(cr, 2.6);
+  cairo_stroke(cr);
+
+  // Dark barrel.
+  cairo_move_to(cr, 4.0, 15.5);
+  cairo_line_to(cr, 16.5, 3.0);
+  cairo_line_to(cr, 21.0, 7.5);
+  cairo_line_to(cr, 8.5, 20.0);
+  cairo_close_path(cr);
+  cairo_set_source_rgb(cr, 0.18, 0.20, 0.22);
+  cairo_fill(cr);
+
+  // Light nib cone.
+  cairo_move_to(cr, 2.0, 22.0);
+  cairo_line_to(cr, 8.5, 20.0);
+  cairo_line_to(cr, 4.0, 15.5);
+  cairo_close_path(cr);
+  cairo_set_source_rgb(cr, 0.95, 0.95, 0.93);
+  cairo_fill(cr);
+
+  // Ink-colored tip matching the active pen color.
+  cairo_move_to(cr, 2.0, 22.0);
+  cairo_line_to(cr, 4.6, 21.2);
+  cairo_line_to(cr, 2.8, 19.4);
+  cairo_close_path(cr);
+  cairo_set_source_rgb(cr, penStyle.red, penStyle.green, penStyle.blue);
+  cairo_fill(cr);
+
+  // Crisp dark border.
+  tracePenOutline();
+  cairo_set_source_rgb(cr, 0.12, 0.12, 0.12);
+  cairo_set_line_width(cr, 1.1);
+  cairo_stroke(cr);
+
+  cairo_destroy(cr);
+  cairo_surface_flush(surface);
+
+  const int stride = cairo_image_surface_get_stride(surface);
+  const unsigned char* data = cairo_image_surface_get_data(surface);
+  GBytes* bytes = g_bytes_new(data, static_cast<gsize>(stride * kSize));
+  cairo_surface_destroy(surface);
+
+#if G_BYTE_ORDER == G_LITTLE_ENDIAN
+  constexpr GdkMemoryFormat kFormat = GDK_MEMORY_B8G8R8A8_PREMULTIPLIED;
+#else
+  constexpr GdkMemoryFormat kFormat = GDK_MEMORY_A8R8G8B8_PREMULTIPLIED;
+#endif
+
+  GdkTexture* texture = gdk_memory_texture_new(
+      kSize, kSize, kFormat, bytes, static_cast<gsize>(stride));
+  g_bytes_unref(bytes);
+
+  GdkCursor* cursor =
+      gdk_cursor_new_from_texture(texture, kHotspotX, kHotspotY, fallback);
+  g_object_unref(texture);
+  if (fallback != nullptr) {
+    g_object_unref(fallback);
+  }
+  return cursor;
+}
 
 void drawStroke(cairo_t* cr, const core::Stroke& stroke) {
   const auto& pts = stroke.points;
@@ -72,7 +173,10 @@ PdfView::PdfView(const core::DocumentState& documentState,
       renderer_(renderer) {
   set_hexpand(true);
   set_vexpand(true);
-  set_cursor("crosshair");
+  if (GdkCursor* penCursor = createPenCursor(defaultPenStyle_)) {
+    gtk_widget_set_cursor(GTK_WIDGET(gobj()), penCursor);
+    g_object_unref(penCursor);
+  }
   set_draw_func(sigc::mem_fun(*this, &PdfView::onDraw));
   signal_resize().connect(sigc::mem_fun(*this, &PdfView::onResize));
   property_scale_factor().signal_changed().connect(
@@ -270,6 +374,8 @@ void PdfView::onDragBegin(double startX, double startY) {
   dragStartY_ = startY;
 
   activeStroke_.style = defaultPenStyle_;
+  activeStroke_.style.widthPt =
+      defaultPenStyle_.widthPt * pageScaleForSize(rect.pageSize);
   activeStroke_.points.clear();
   activeStroke_.points.push_back(widgetToPagePoint(startX, startY, rect));
   queue_draw();
@@ -307,7 +413,9 @@ void PdfView::appendPointToActiveStroke(double widgetX, double widgetY) {
     const core::PointPt& prev = activeStroke_.points.back();
     const double dx = pt.x - prev.x;
     const double dy = pt.y - prev.y;
-    if (dx * dx + dy * dy < kMinPointSpacingPt * kMinPointSpacingPt) {
+    const double minSpacing =
+        kMinPointSpacingPt * pageScaleForSize(rectOpt->pageSize);
+    if (dx * dx + dy * dy < minSpacing * minSpacing) {
       return;
     }
   }
