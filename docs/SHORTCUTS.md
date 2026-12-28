@@ -14,3 +14,5 @@
 | `Right` / `Page_Down` | Next page |
 | `Left` / `Page_Up` | Previous page |
 | `Esc` / `Alt+Left` | Return to score list |
+| `Ctrl+Z` | Undo last annotation edit |
+| `Ctrl+Shift+Z` / `Ctrl+Y` | Redo annotation edit |

@@ -181,6 +181,7 @@ MainWindow::MainWindow(Gtk::Application& app,
   auto* viewerOverlay = Gtk::make_managed<Gtk::Overlay>();
   pdfView_ =
       Gtk::make_managed<PdfView>(documentState_, annotations_, *pdfRenderer_);
+  pdfView_->setOnAnnotationsChanged([this]() { updateAnnotationUi(); });
   viewerOverlay->set_child(*pdfView_);
 
   auto* toolBar = Gtk::make_managed<Gtk::Box>(Gtk::Orientation::HORIZONTAL, 4);
@@ -221,8 +222,30 @@ MainWindow::MainWindow(Gtk::Application& app,
     }
   });
 
+  auto* separator = Gtk::make_managed<Gtk::Separator>(Gtk::Orientation::VERTICAL);
+  separator->set_margin_top(6);
+  separator->set_margin_bottom(6);
+  separator->set_margin_start(4);
+  separator->set_margin_end(4);
+
+  undoButton_ = Gtk::make_managed<Gtk::Button>();
+  undoButton_->set_icon_name("edit-undo-symbolic");
+  undoButton_->add_css_class("flat");
+  undoButton_->set_tooltip_text("Undo (Ctrl+Z)");
+  undoButton_->signal_clicked().connect(sigc::mem_fun(*this, &MainWindow::undo));
+
+  redoButton_ = Gtk::make_managed<Gtk::Button>();
+  redoButton_->set_icon_name("edit-redo-symbolic");
+  redoButton_->add_css_class("flat");
+  redoButton_->set_tooltip_text("Redo (Ctrl+Shift+Z / Ctrl+Y)");
+  redoButton_->signal_clicked().connect(sigc::mem_fun(*this, &MainWindow::redo));
+
   toolBar->append(*penButton_);
   toolBar->append(*eraserButton_);
+  toolBar->append(*separator);
+  toolBar->append(*undoButton_);
+  toolBar->append(*redoButton_);
+  updateAnnotationUi();
   viewerOverlay->add_overlay(*toolBar);
 
   stack_->add(*viewerOverlay, "viewer");
@@ -275,6 +298,7 @@ void MainWindow::openScore(const core::ScoreEntry& entry) {
   backButton_->set_visible(true);
   navBox_->set_visible(true);
   updateNavigationUi();
+  updateAnnotationUi();
 
   stack_->set_visible_child("viewer");
   pdfRenderer_->openDocument(entry.filePath);
@@ -289,6 +313,7 @@ void MainWindow::showLibrary() {
 
   backButton_->set_visible(false);
   navBox_->set_visible(false);
+  updateAnnotationUi();
   adw_window_title_set_title(titleWidget_, "Sheetah");
   adw_window_title_set_subtitle(titleWidget_, scoresPath_.string().c_str());
   stack_->set_visible_child("library");
@@ -320,6 +345,38 @@ void MainWindow::goNextPage() {
   pdfView_->queue_draw();
 }
 
+void MainWindow::undo() {
+  if (!isViewerActive()) {
+    return;
+  }
+  pdfView_->finishActiveStroke();
+  if (const auto pageOpt = annotations_.undo()) {
+    if (*pageOpt != documentState_.currentPageIndex() &&
+        documentState_.goToPage(*pageOpt)) {
+      updateNavigationUi();
+      pdfView_->requestCurrentRender();
+    }
+    pdfView_->queue_draw();
+  }
+  updateAnnotationUi();
+}
+
+void MainWindow::redo() {
+  if (!isViewerActive()) {
+    return;
+  }
+  pdfView_->finishActiveStroke();
+  if (const auto pageOpt = annotations_.redo()) {
+    if (*pageOpt != documentState_.currentPageIndex() &&
+        documentState_.goToPage(*pageOpt)) {
+      updateNavigationUi();
+      pdfView_->requestCurrentRender();
+    }
+    pdfView_->queue_draw();
+  }
+  updateAnnotationUi();
+}
+
 void MainWindow::updateNavigationUi() {
   if (!documentState_.hasDocument()) {
     pageLabel_->set_text("Page 0 / 0");
@@ -336,6 +393,15 @@ void MainWindow::updateNavigationUi() {
   nextButton_->set_sensitive(documentState_.canGoNext());
 }
 
+void MainWindow::updateAnnotationUi() {
+  if (undoButton_ != nullptr) {
+    undoButton_->set_sensitive(annotations_.canUndo());
+  }
+  if (redoButton_ != nullptr) {
+    redoButton_->set_sensitive(annotations_.canRedo());
+  }
+}
+
 bool MainWindow::isViewerActive() const {
   return stack_ != nullptr && stack_->get_visible_child_name() == "viewer";
 }
@@ -347,6 +413,7 @@ void MainWindow::onDocumentOpened(bool ok,
     annotations_.clear();
     documentState_.clear();
     navBox_->set_visible(false);
+    updateAnnotationUi();
     adw_window_title_set_subtitle(titleWidget_, "");
     adw_status_page_set_description(
         errorPage_,
@@ -378,20 +445,40 @@ bool MainWindow::onKeyPressed(guint keyval,
     return false;
   }
 
-  const auto blockedMods =
-      Gdk::ModifierType::CONTROL_MASK | Gdk::ModifierType::SUPER_MASK;
-  if ((state & blockedMods) != Gdk::ModifierType{}) {
+  const bool hasCtrl =
+      (state & Gdk::ModifierType::CONTROL_MASK) != Gdk::ModifierType{};
+  const bool hasShift =
+      (state & Gdk::ModifierType::SHIFT_MASK) != Gdk::ModifierType{};
+  const bool hasAlt =
+      (state & Gdk::ModifierType::ALT_MASK) != Gdk::ModifierType{};
+  const bool hasSuper =
+      (state & Gdk::ModifierType::SUPER_MASK) != Gdk::ModifierType{};
+
+  if (visible == "viewer" && hasCtrl && !hasAlt && !hasSuper) {
+    if (keyval == GDK_KEY_z || keyval == GDK_KEY_Z) {
+      if (hasShift) {
+        redo();
+      } else {
+        undo();
+      }
+      return true;
+    }
+    if ((keyval == GDK_KEY_y || keyval == GDK_KEY_Y) && !hasShift) {
+      redo();
+      return true;
+    }
+  }
+
+  if (hasCtrl || hasSuper) {
     return false;
   }
 
-  if (keyval == GDK_KEY_Escape ||
-      (keyval == GDK_KEY_Left &&
-       (state & Gdk::ModifierType::ALT_MASK) != Gdk::ModifierType{})) {
+  if (keyval == GDK_KEY_Escape || (keyval == GDK_KEY_Left && hasAlt)) {
     showLibrary();
     return true;
   }
 
-  if ((state & Gdk::ModifierType::ALT_MASK) != Gdk::ModifierType{}) {
+  if (hasAlt) {
     return false;
   }
 

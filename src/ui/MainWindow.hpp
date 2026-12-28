@@ -41,7 +41,10 @@ class MainWindow {
   void showLibrary();
   void goPrevPage();
   void goNextPage();
+  void undo();
+  void redo();
   void updateNavigationUi();
+  void updateAnnotationUi();
   [[nodiscard]] bool isViewerActive() const;
 
   void onDocumentOpened(bool ok, std::vector<core::PageSizePt> pageSizes);
@@ -65,6 +68,8 @@ class MainWindow {
   Gtk::Label* pageLabel_ = nullptr;
   Gtk::ToggleButton* penButton_ = nullptr;
   Gtk::ToggleButton* eraserButton_ = nullptr;
+  Gtk::Button* undoButton_ = nullptr;
+  Gtk::Button* redoButton_ = nullptr;
   PdfView* pdfView_ = nullptr;
 };
 

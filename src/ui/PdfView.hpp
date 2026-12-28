@@ -5,6 +5,7 @@
 #include <gtkmm.h>
 
 #include <cstddef>
+#include <functional>
 #include <optional>
 
 #include "core/Annotations.hpp"
@@ -29,6 +30,7 @@ class PdfView : public Gtk::DrawingArea {
 
   void setTool(AnnotationTool tool);
   [[nodiscard]] AnnotationTool tool() const noexcept;
+  void setOnAnnotationsChanged(std::function<void()> callback);
 
   void requestCurrentRender();
   void finishActiveStroke();
@@ -77,6 +79,7 @@ class PdfView : public Gtk::DrawingArea {
   GdkCursor* eraserCursor_ = nullptr;
   int eraserCursorRadiusPx_ = 0;
 
+  std::function<void()> onAnnotationsChanged_;
   core::StrokeStyle defaultPenStyle_;
   bool isDrawing_ = false;
   bool isErasing_ = false;

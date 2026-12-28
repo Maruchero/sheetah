@@ -275,6 +275,10 @@ AnnotationTool PdfView::tool() const noexcept {
   return tool_;
 }
 
+void PdfView::setOnAnnotationsChanged(std::function<void()> callback) {
+  onAnnotationsChanged_ = std::move(callback);
+}
+
 int PdfView::computeEraserRadiusPx() const {
   const auto rectOpt = computePageRect(get_width(), get_height());
   if (!rectOpt) {
@@ -323,20 +327,34 @@ void PdfView::requestCurrentRender() {
 }
 
 void PdfView::finishActiveStroke() {
-  isErasing_ = false;
-  if (!isDrawing_) {
-    return;
+  bool changed = false;
+  if (isErasing_) {
+    isErasing_ = false;
+    annotations_.endEraseBatch();
+    changed = true;
   }
-  isDrawing_ = false;
-  if (!activeStroke_.points.empty()) {
-    annotations_.addStroke(activePageIndex_, std::move(activeStroke_));
+  if (isDrawing_) {
+    isDrawing_ = false;
+    if (!activeStroke_.points.empty()) {
+      annotations_.addStroke(activePageIndex_, std::move(activeStroke_));
+      changed = true;
+    }
+    activeStroke_.points.clear();
+    queue_draw();
   }
-  activeStroke_.points.clear();
-  queue_draw();
+  if (changed && onAnnotationsChanged_) {
+    onAnnotationsChanged_();
+  }
 }
 
 void PdfView::cancelActiveStroke() {
-  isErasing_ = false;
+  if (isErasing_) {
+    isErasing_ = false;
+    annotations_.endEraseBatch();
+    if (onAnnotationsChanged_) {
+      onAnnotationsChanged_();
+    }
+  }
   if (!isDrawing_) {
     return;
   }
@@ -486,6 +504,7 @@ void PdfView::onDragBegin(double startX, double startY) {
 
   if (tool_ == AnnotationTool::Eraser) {
     isErasing_ = true;
+    annotations_.beginEraseBatch();
     lastErasePoint_ = widgetToPagePoint(startX, startY, rect);
     const double radiusPt = kEraserRadiusRefPt * pageScaleForSize(rect.pageSize);
     if (annotations_.eraseStrokesNear(activePageIndex_, lastErasePoint_,
@@ -518,7 +537,13 @@ void PdfView::onDragUpdate(double offsetX, double offsetY) {
 void PdfView::onDragEnd(double offsetX, double offsetY) {
   if (isErasing_) {
     eraseAtWidgetPoint(dragStartX_ + offsetX, dragStartY_ + offsetY);
-    isErasing_ = false;
+    if (isErasing_) {
+      isErasing_ = false;
+      annotations_.endEraseBatch();
+      if (onAnnotationsChanged_) {
+        onAnnotationsChanged_();
+      }
+    }
     return;
   }
   if (!isDrawing_) {
@@ -537,6 +562,10 @@ void PdfView::eraseAtWidgetPoint(double widgetX, double widgetY) {
   const auto rectOpt = computePageRect(get_width(), get_height());
   if (!rectOpt || activePageIndex_ != documentState_.currentPageIndex()) {
     isErasing_ = false;
+    annotations_.endEraseBatch();
+    if (onAnnotationsChanged_) {
+      onAnnotationsChanged_();
+    }
     return;
   }
 
