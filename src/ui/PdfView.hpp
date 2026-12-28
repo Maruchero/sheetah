@@ -14,12 +14,21 @@
 
 namespace sheetah::ui {
 
+enum class AnnotationTool {
+  Pen,
+  Eraser,
+};
+
 /// Canvas widget that displays the active PDF page and a separate freehand ink layer.
 class PdfView : public Gtk::DrawingArea {
  public:
   PdfView(const core::DocumentState& documentState,
           core::DocumentAnnotations& annotations,
           pdf::PdfRenderer& renderer);
+  ~PdfView() override;
+
+  void setTool(AnnotationTool tool);
+  [[nodiscard]] AnnotationTool tool() const noexcept;
 
   void requestCurrentRender();
   void finishActiveStroke();
@@ -39,6 +48,7 @@ class PdfView : public Gtk::DrawingArea {
 
   static constexpr int kPagePaddingPx = 16;
   static constexpr double kMinPointSpacingPt = 0.5;
+  static constexpr double kEraserRadiusRefPt = 10.0;
 
   [[nodiscard]] std::optional<PageRect> computePageRect(int width,
                                                         int height) const;
@@ -46,6 +56,8 @@ class PdfView : public Gtk::DrawingArea {
                                                 double widgetY,
                                                 const PageRect& rect) const;
 
+  [[nodiscard]] int computeEraserRadiusPx() const;
+  void updateCursor();
   void onResize(int width, int height);
   void onDraw(const Cairo::RefPtr<Cairo::Context>& cr, int width, int height);
 
@@ -54,16 +66,24 @@ class PdfView : public Gtk::DrawingArea {
   void onDragEnd(double offsetX, double offsetY);
   void onDragCancel(Gdk::EventSequence* sequence);
   void appendPointToActiveStroke(double widgetX, double widgetY);
+  void eraseAtWidgetPoint(double widgetX, double widgetY);
 
   const core::DocumentState& documentState_;
   core::DocumentAnnotations& annotations_;
   pdf::PdfRenderer& renderer_;
 
+  AnnotationTool tool_ = AnnotationTool::Pen;
+  GdkCursor* penCursor_ = nullptr;
+  GdkCursor* eraserCursor_ = nullptr;
+  int eraserCursorRadiusPx_ = 0;
+
   core::StrokeStyle defaultPenStyle_;
   bool isDrawing_ = false;
+  bool isErasing_ = false;
   std::size_t activePageIndex_ = 0;
   double dragStartX_ = 0.0;
   double dragStartY_ = 0.0;
+  core::PointPt lastErasePoint_;
   core::Stroke activeStroke_;
 };
 

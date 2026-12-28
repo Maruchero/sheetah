@@ -158,10 +158,74 @@ MainWindow::MainWindow(Gtk::Application& app,
   gtk_scrolled_window_set_child(GTK_SCROLLED_WINDOW(scrolled->gobj()), clamp);
   stack_->add(*scrolled, "library");
 
-  // Viewer page
+  // Viewer page with floating rounded Pen / Eraser toolbar overlay
+  auto cssProvider = Gtk::CssProvider::create();
+  cssProvider->load_from_data(R"(
+    .floating-tool-bar {
+      background-color: @headerbar_bg_color;
+      border: 1px solid @borders;
+      border-radius: 9999px;
+      padding: 4px;
+      box-shadow: 0 3px 10px alpha(black, 0.18);
+    }
+    .floating-tool-bar button {
+      border-radius: 9999px;
+      padding: 6px 14px;
+    }
+  )");
+  if (auto display = Gdk::Display::get_default()) {
+    Gtk::StyleContext::add_provider_for_display(
+        display, cssProvider, GTK_STYLE_PROVIDER_PRIORITY_APPLICATION);
+  }
+
+  auto* viewerOverlay = Gtk::make_managed<Gtk::Overlay>();
   pdfView_ =
       Gtk::make_managed<PdfView>(documentState_, annotations_, *pdfRenderer_);
-  stack_->add(*pdfView_, "viewer");
+  viewerOverlay->set_child(*pdfView_);
+
+  auto* toolBar = Gtk::make_managed<Gtk::Box>(Gtk::Orientation::HORIZONTAL, 4);
+  toolBar->set_halign(Gtk::Align::CENTER);
+  toolBar->set_valign(Gtk::Align::END);
+  toolBar->set_margin_bottom(20);
+  toolBar->add_css_class("floating-tool-bar");
+
+  auto makeToolButton = [](const char* iconName, const char* labelText) {
+    auto* button = Gtk::make_managed<Gtk::ToggleButton>();
+    button->add_css_class("flat");
+    button->set_tooltip_text(labelText);
+
+    auto* content =
+        Gtk::make_managed<Gtk::Box>(Gtk::Orientation::HORIZONTAL, 6);
+    auto* icon = Gtk::make_managed<Gtk::Image>();
+    icon->set_from_icon_name(iconName);
+    auto* label = Gtk::make_managed<Gtk::Label>(labelText);
+    content->append(*icon);
+    content->append(*label);
+    button->set_child(*content);
+    return button;
+  };
+
+  penButton_ = makeToolButton("document-edit-symbolic", "Pen");
+  eraserButton_ = makeToolButton("edit-clear-symbolic", "Eraser");
+  eraserButton_->set_group(*penButton_);
+  penButton_->set_active(true);
+
+  penButton_->signal_toggled().connect([this]() {
+    if (penButton_->get_active()) {
+      pdfView_->setTool(AnnotationTool::Pen);
+    }
+  });
+  eraserButton_->signal_toggled().connect([this]() {
+    if (eraserButton_->get_active()) {
+      pdfView_->setTool(AnnotationTool::Eraser);
+    }
+  });
+
+  toolBar->append(*penButton_);
+  toolBar->append(*eraserButton_);
+  viewerOverlay->add_overlay(*toolBar);
+
+  stack_->add(*viewerOverlay, "viewer");
 
   // Error page (for unreadable/invalid PDFs)
   GtkWidget* errorWidget = adw_status_page_new();

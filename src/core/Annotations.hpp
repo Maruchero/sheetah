@@ -29,6 +29,7 @@ struct Stroke {
 class DocumentAnnotations {
  public:
   void addStroke(std::size_t pageIndex, Stroke stroke);
+  bool eraseStrokesNear(std::size_t pageIndex, PointPt point, double radiusPt);
   void clear() noexcept;
 
   [[nodiscard]] const std::vector<Stroke>& strokesForPage(

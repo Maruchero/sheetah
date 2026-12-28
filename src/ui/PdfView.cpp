@@ -113,6 +113,63 @@ GdkCursor* createPenCursor(const core::StrokeStyle& penStyle) {
   return cursor;
 }
 
+GdkCursor* createEraserCursor(int radiusPx) {
+  constexpr double kPi = 3.14159265358979323846;
+  const int r = std::clamp(radiusPx, 4, 48);
+  const int pad = 3;
+  const int size = 2 * (r + pad);
+  const double center = static_cast<double>(size) * 0.5;
+  const int hotspot = size / 2;
+
+  GdkCursor* fallback = gdk_cursor_new_from_name("cell", nullptr);
+
+  cairo_surface_t* surface =
+      cairo_image_surface_create(CAIRO_FORMAT_ARGB32, size, size);
+  if (cairo_surface_status(surface) != CAIRO_STATUS_SUCCESS) {
+    cairo_surface_destroy(surface);
+    return fallback;
+  }
+
+  cairo_t* cr = cairo_create(surface);
+
+  // Translucent white fill showing the exact erased area while keeping notes
+  // and strokes underneath readable, with a thin dark ring for contrast.
+  cairo_arc(cr, center, center, static_cast<double>(r), 0.0, 2.0 * kPi);
+  cairo_set_source_rgba(cr, 1.0, 1.0, 1.0, 0.55);
+  cairo_fill_preserve(cr);
+
+  cairo_set_source_rgba(cr, 0.12, 0.12, 0.12, 0.85);
+  cairo_set_line_width(cr, 1.3);
+  cairo_stroke(cr);
+
+  cairo_destroy(cr);
+  cairo_surface_flush(surface);
+
+  const int stride = cairo_image_surface_get_stride(surface);
+  const unsigned char* data = cairo_image_surface_get_data(surface);
+  GBytes* bytes = g_bytes_new(data, static_cast<gsize>(stride * size));
+  cairo_surface_destroy(surface);
+
+#if G_BYTE_ORDER == G_LITTLE_ENDIAN
+  constexpr GdkMemoryFormat kFormat = GDK_MEMORY_B8G8R8A8_PREMULTIPLIED;
+#else
+  constexpr GdkMemoryFormat kFormat = GDK_MEMORY_A8R8G8B8_PREMULTIPLIED;
+#endif
+
+  GdkTexture* texture =
+      gdk_memory_texture_new(size, size, kFormat, bytes,
+                             static_cast<gsize>(stride));
+  g_bytes_unref(bytes);
+
+  GdkCursor* cursor =
+      gdk_cursor_new_from_texture(texture, hotspot, hotspot, fallback);
+  g_object_unref(texture);
+  if (fallback != nullptr) {
+    g_object_unref(fallback);
+  }
+  return cursor;
+}
+
 void drawStroke(cairo_t* cr, const core::Stroke& stroke) {
   const auto& pts = stroke.points;
   if (pts.empty()) {
@@ -173,10 +230,8 @@ PdfView::PdfView(const core::DocumentState& documentState,
       renderer_(renderer) {
   set_hexpand(true);
   set_vexpand(true);
-  if (GdkCursor* penCursor = createPenCursor(defaultPenStyle_)) {
-    gtk_widget_set_cursor(GTK_WIDGET(gobj()), penCursor);
-    g_object_unref(penCursor);
-  }
+  penCursor_ = createPenCursor(defaultPenStyle_);
+  updateCursor();
   set_draw_func(sigc::mem_fun(*this, &PdfView::onDraw));
   signal_resize().connect(sigc::mem_fun(*this, &PdfView::onResize));
   property_scale_factor().signal_changed().connect(
@@ -195,6 +250,58 @@ PdfView::PdfView(const core::DocumentState& documentState,
   add_controller(dragGesture);
 }
 
+PdfView::~PdfView() {
+  if (penCursor_ != nullptr) {
+    g_object_unref(penCursor_);
+    penCursor_ = nullptr;
+  }
+  if (eraserCursor_ != nullptr) {
+    g_object_unref(eraserCursor_);
+    eraserCursor_ = nullptr;
+  }
+}
+
+void PdfView::setTool(AnnotationTool tool) {
+  if (tool_ == tool) {
+    return;
+  }
+  finishActiveStroke();
+  isErasing_ = false;
+  tool_ = tool;
+  updateCursor();
+}
+
+AnnotationTool PdfView::tool() const noexcept {
+  return tool_;
+}
+
+int PdfView::computeEraserRadiusPx() const {
+  const auto rectOpt = computePageRect(get_width(), get_height());
+  if (!rectOpt) {
+    return 10;
+  }
+  const double radiusPt =
+      kEraserRadiusRefPt * pageScaleForSize(rectOpt->pageSize);
+  const double radiusPx = radiusPt * rectOpt->fitScale;
+  return std::clamp(static_cast<int>(std::lround(radiusPx)), 4, 48);
+}
+
+void PdfView::updateCursor() {
+  if (tool_ == AnnotationTool::Eraser) {
+    const int radiusPx = computeEraserRadiusPx();
+    if (eraserCursor_ == nullptr || radiusPx != eraserCursorRadiusPx_) {
+      if (eraserCursor_ != nullptr) {
+        g_object_unref(eraserCursor_);
+      }
+      eraserCursor_ = createEraserCursor(radiusPx);
+      eraserCursorRadiusPx_ = radiusPx;
+    }
+    gtk_widget_set_cursor(GTK_WIDGET(gobj()), eraserCursor_);
+  } else {
+    gtk_widget_set_cursor(GTK_WIDGET(gobj()), penCursor_);
+  }
+}
+
 void PdfView::requestCurrentRender() {
   if (!documentState_.hasDocument()) {
     return;
@@ -210,9 +317,13 @@ void PdfView::requestCurrentRender() {
   const int availH = std::max(1, height - 2 * kPagePaddingPx);
   renderer_.requestRender(documentState_.currentPageIndex(), availW, availH,
                           get_scale_factor());
+  if (tool_ == AnnotationTool::Eraser) {
+    updateCursor();
+  }
 }
 
 void PdfView::finishActiveStroke() {
+  isErasing_ = false;
   if (!isDrawing_) {
     return;
   }
@@ -225,6 +336,7 @@ void PdfView::finishActiveStroke() {
 }
 
 void PdfView::cancelActiveStroke() {
+  isErasing_ = false;
   if (!isDrawing_) {
     return;
   }
@@ -368,11 +480,22 @@ void PdfView::onDragBegin(double startX, double startY) {
     return;
   }
 
-  isDrawing_ = true;
   activePageIndex_ = documentState_.currentPageIndex();
   dragStartX_ = startX;
   dragStartY_ = startY;
 
+  if (tool_ == AnnotationTool::Eraser) {
+    isErasing_ = true;
+    lastErasePoint_ = widgetToPagePoint(startX, startY, rect);
+    const double radiusPt = kEraserRadiusRefPt * pageScaleForSize(rect.pageSize);
+    if (annotations_.eraseStrokesNear(activePageIndex_, lastErasePoint_,
+                                      radiusPt)) {
+      queue_draw();
+    }
+    return;
+  }
+
+  isDrawing_ = true;
   activeStroke_.style = defaultPenStyle_;
   activeStroke_.style.widthPt =
       defaultPenStyle_.widthPt * pageScaleForSize(rect.pageSize);
@@ -382,6 +505,10 @@ void PdfView::onDragBegin(double startX, double startY) {
 }
 
 void PdfView::onDragUpdate(double offsetX, double offsetY) {
+  if (isErasing_) {
+    eraseAtWidgetPoint(dragStartX_ + offsetX, dragStartY_ + offsetY);
+    return;
+  }
   if (!isDrawing_) {
     return;
   }
@@ -389,6 +516,11 @@ void PdfView::onDragUpdate(double offsetX, double offsetY) {
 }
 
 void PdfView::onDragEnd(double offsetX, double offsetY) {
+  if (isErasing_) {
+    eraseAtWidgetPoint(dragStartX_ + offsetX, dragStartY_ + offsetY);
+    isErasing_ = false;
+    return;
+  }
   if (!isDrawing_) {
     return;
   }
@@ -399,6 +531,44 @@ void PdfView::onDragEnd(double offsetX, double offsetY) {
 void PdfView::onDragCancel(Gdk::EventSequence* sequence) {
   (void)sequence;
   cancelActiveStroke();
+}
+
+void PdfView::eraseAtWidgetPoint(double widgetX, double widgetY) {
+  const auto rectOpt = computePageRect(get_width(), get_height());
+  if (!rectOpt || activePageIndex_ != documentState_.currentPageIndex()) {
+    isErasing_ = false;
+    return;
+  }
+
+  const core::PointPt current = widgetToPagePoint(widgetX, widgetY, *rectOpt);
+  const double radiusPt =
+      kEraserRadiusRefPt * pageScaleForSize(rectOpt->pageSize);
+  const double dx = current.x - lastErasePoint_.x;
+  const double dy = current.y - lastErasePoint_.y;
+  const double dist = std::hypot(dx, dy);
+
+  bool erasedAny = false;
+  if (dist > radiusPt) {
+    const int steps = std::max(1, static_cast<int>(std::ceil(dist / radiusPt)));
+    for (int i = 1; i <= steps; ++i) {
+      const double t = static_cast<double>(i) / static_cast<double>(steps);
+      const core::PointPt sample{
+          .x = lastErasePoint_.x + t * dx,
+          .y = lastErasePoint_.y + t * dy,
+      };
+      if (annotations_.eraseStrokesNear(activePageIndex_, sample, radiusPt)) {
+        erasedAny = true;
+      }
+    }
+  } else {
+    erasedAny =
+        annotations_.eraseStrokesNear(activePageIndex_, current, radiusPt);
+  }
+
+  lastErasePoint_ = current;
+  if (erasedAny) {
+    queue_draw();
+  }
 }
 
 void PdfView::appendPointToActiveStroke(double widgetX, double widgetY) {

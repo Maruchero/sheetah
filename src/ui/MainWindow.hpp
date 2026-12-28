@@ -63,6 +63,8 @@ class MainWindow {
   Gtk::Button* prevButton_ = nullptr;
   Gtk::Button* nextButton_ = nullptr;
   Gtk::Label* pageLabel_ = nullptr;
+  Gtk::ToggleButton* penButton_ = nullptr;
+  Gtk::ToggleButton* eraserButton_ = nullptr;
   PdfView* pdfView_ = nullptr;
 };
 
