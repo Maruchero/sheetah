@@ -68,6 +68,7 @@ class MainWindow {
   AdwWindowTitle* titleWidget_ = nullptr;
   AdwStatusPage* errorPage_ = nullptr;
   Gtk::Stack* stack_ = nullptr;
+  Gtk::ListBox* libraryListBox_ = nullptr;
   bool updatingZoomUi_ = false;
   Gtk::Button* backButton_ = nullptr;
   Gtk::MenuButton* zoomMenuButton_ = nullptr;

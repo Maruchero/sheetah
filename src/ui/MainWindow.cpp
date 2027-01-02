@@ -205,7 +205,8 @@ MainWindow::MainWindow(Gtk::Application& app,
     countLabel->add_css_class("dim-label");
     container->append(*countLabel);
 
-    auto* listBox = Gtk::make_managed<Gtk::ListBox>();
+    libraryListBox_ = Gtk::make_managed<Gtk::ListBox>();
+    auto* listBox = libraryListBox_;
     listBox->set_selection_mode(Gtk::SelectionMode::SINGLE);
     listBox->set_activate_on_single_click(true);
     listBox->add_css_class("boxed-list");
@@ -426,6 +427,22 @@ void MainWindow::showLibrary() {
   adw_window_title_set_title(titleWidget_, "Sheetah");
   adw_window_title_set_subtitle(titleWidget_, scoresPath_.string().c_str());
   stack_->set_visible_child("library");
+
+  // Restore keyboard focus to the score list after hiding viewer/headerbar controls.
+  if (libraryListBox_ != nullptr) {
+    Glib::signal_idle().connect_once([this]() {
+      if (window_ == nullptr || libraryListBox_ == nullptr ||
+          stack_->get_visible_child_name() != "library") {
+        return;
+      }
+      if (Gtk::ListBoxRow* selected = libraryListBox_->get_selected_row()) {
+        selected->grab_focus();
+      } else if (Gtk::ListBoxRow* first = libraryListBox_->get_row_at_index(0)) {
+        libraryListBox_->select_row(*first);
+        first->grab_focus();
+      }
+    });
+  }
 }
 
 void MainWindow::goPrevPage() {
