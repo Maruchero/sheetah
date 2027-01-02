@@ -7,6 +7,7 @@
 #include <cstddef>
 #include <functional>
 #include <optional>
+#include <utility>
 
 #include "core/Annotations.hpp"
 #include "core/DocumentState.hpp"
@@ -32,6 +33,18 @@ class PdfView : public Gtk::DrawingArea {
   [[nodiscard]] AnnotationTool tool() const noexcept;
   void setOnAnnotationsChanged(std::function<void()> callback);
 
+  void setViewportWidget(Gtk::Widget* viewport);
+  void onViewportResized();
+
+  void setZoomMode(pdf::ZoomMode mode);
+  void zoomIn();
+  void zoomOut();
+  [[nodiscard]] pdf::ZoomMode zoomMode() const noexcept;
+  [[nodiscard]] int effectiveZoomPercent() const;
+  [[nodiscard]] bool canZoomIn() const;
+  [[nodiscard]] bool canZoomOut() const;
+
+  void updateContentSize();
   void requestCurrentRender();
   void finishActiveStroke();
   void cancelActiveStroke();
@@ -51,7 +64,13 @@ class PdfView : public Gtk::DrawingArea {
   static constexpr int kPagePaddingPx = 16;
   static constexpr double kMinPointSpacingPt = 0.5;
   static constexpr double kEraserRadiusRefPt = 10.0;
+  static constexpr double kZoomStep = 1.25;
+  static constexpr double kMinZoomFactor = 0.25;
+  static constexpr double kMaxZoomFactor = 4.0;
 
+  [[nodiscard]] std::pair<int, int> viewportAvailSize(int fallbackW,
+                                                      int fallbackH) const;
+  [[nodiscard]] double effectiveZoomFactor() const;
   [[nodiscard]] std::optional<PageRect> computePageRect(int width,
                                                         int height) const;
   [[nodiscard]] core::PointPt widgetToPagePoint(double widgetX,
@@ -73,6 +92,12 @@ class PdfView : public Gtk::DrawingArea {
   const core::DocumentState& documentState_;
   core::DocumentAnnotations& annotations_;
   pdf::PdfRenderer& renderer_;
+  Gtk::Widget* viewportWidget_ = nullptr;
+
+  pdf::ZoomMode zoomMode_ = pdf::ZoomMode::FitPage;
+  double zoomFactor_ = 1.0;
+  int lastViewportW_ = 0;
+  int lastViewportH_ = 0;
 
   AnnotationTool tool_ = AnnotationTool::Pen;
   GdkCursor* penCursor_ = nullptr;

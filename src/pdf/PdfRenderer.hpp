@@ -21,12 +21,31 @@
 
 namespace sheetah::pdf {
 
+/// Page sizing mode relative to the visible viewer viewport.
+enum class ZoomMode {
+  FitPage,
+  FitWidth,
+  Custom,
+};
+
+/// Computes the logical display scale (logical px per PDF point) for a page.
+[[nodiscard]] double computePageDisplayScale(core::PageSizePt pageSize,
+                                             int availWidth,
+                                             int availHeight,
+                                             ZoomMode zoomMode,
+                                             double zoomFactor) noexcept;
+
+/// Converts zoomFactor (1.0 = Fit-to-Page) to an exact integer comparison key.
+[[nodiscard]] int zoomFactorToKey(double zoomFactor) noexcept;
+
 /// Immutable Cairo image surface rendered for a single PDF page.
 struct CachedPage {
   std::shared_ptr<cairo_surface_t> surface;
   std::uint64_t generation = 0;
   int availWidth = 0;
   int availHeight = 0;
+  ZoomMode zoomMode = ZoomMode::FitPage;
+  int zoomKey = 1000;
   int scaleFactor = 1;
   double logicalWidth = 0.0;
   double logicalHeight = 0.0;
@@ -35,9 +54,11 @@ struct CachedPage {
   [[nodiscard]] bool matches(std::uint64_t gen,
                              int width,
                              int height,
+                             ZoomMode mode,
+                             int zKey,
                              int scale) const noexcept {
     return generation == gen && availWidth == width && availHeight == height &&
-           scaleFactor == scale;
+           zoomMode == mode && zoomKey == zKey && scaleFactor == scale;
   }
 };
 
@@ -68,6 +89,8 @@ class PdfRenderer {
   void requestRender(std::size_t currentPage,
                      int availWidth,
                      int availHeight,
+                     ZoomMode zoomMode,
+                     double zoomFactor,
                      int scaleFactor);
 
   /// Returns the cached surface for pageIndex if available.
@@ -90,6 +113,8 @@ class PdfRenderer {
       std::uint64_t gen,
       int availW,
       int availH,
+      ZoomMode zoomMode,
+      int zoomKey,
       int scaleFactor) const;
 
   OpenCallback onOpen_;
@@ -110,6 +135,9 @@ class PdfRenderer {
   std::size_t desiredPage_ = 0;
   int desiredAvailW_ = 0;
   int desiredAvailH_ = 0;
+  ZoomMode desiredZoomMode_ = ZoomMode::FitPage;
+  double desiredZoomFactor_ = 1.0;
+  int desiredZoomKey_ = 1000;
   int desiredScaleFactor_ = 1;
 
   mutable std::mutex cacheMutex_;

@@ -16,3 +16,7 @@
 | `Esc` / `Alt+Left` | Return to score list |
 | `Ctrl+Z` | Undo last annotation edit |
 | `Ctrl+Shift+Z` / `Ctrl+Y` | Redo annotation edit |
+| `Ctrl++` / `Ctrl+=` | Zoom in |
+| `Ctrl+-` | Zoom out |
+| `Ctrl+0` | Fit to page |
+| `Ctrl+1` | Fit to width |

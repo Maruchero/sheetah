@@ -46,6 +46,79 @@ MainWindow::MainWindow(Gtk::Application& app,
   adw_header_bar_pack_start(ADW_HEADER_BAR(headerBar),
                             GTK_WIDGET(backButton_->gobj()));
 
+  zoomMenuButton_ = Gtk::make_managed<Gtk::MenuButton>();
+  zoomMenuButton_->set_label("Fit Page");
+  zoomMenuButton_->set_tooltip_text("Zoom and fit mode");
+  zoomMenuButton_->set_visible(false);
+  zoomMenuButton_->add_css_class("numeric");
+
+  auto* zoomPopover = Gtk::make_managed<Gtk::Popover>();
+  auto* zoomPopoverBox =
+      Gtk::make_managed<Gtk::Box>(Gtk::Orientation::VERTICAL, 6);
+  zoomPopoverBox->set_margin_top(6);
+  zoomPopoverBox->set_margin_bottom(6);
+  zoomPopoverBox->set_margin_start(6);
+  zoomPopoverBox->set_margin_end(6);
+
+  auto* zoomStepRow =
+      Gtk::make_managed<Gtk::Box>(Gtk::Orientation::HORIZONTAL, 4);
+  zoomStepRow->set_halign(Gtk::Align::CENTER);
+
+  zoomOutButton_ = Gtk::make_managed<Gtk::Button>();
+  zoomOutButton_->set_icon_name("zoom-out-symbolic");
+  zoomOutButton_->add_css_class("flat");
+  zoomOutButton_->set_tooltip_text("Zoom out (Ctrl+-)");
+  zoomOutButton_->signal_clicked().connect(
+      sigc::mem_fun(*this, &MainWindow::zoomOut));
+
+  zoomPercentLabel_ = Gtk::make_managed<Gtk::Label>("100%");
+  zoomPercentLabel_->add_css_class("numeric");
+  zoomPercentLabel_->set_width_chars(5);
+
+  zoomInButton_ = Gtk::make_managed<Gtk::Button>();
+  zoomInButton_->set_icon_name("zoom-in-symbolic");
+  zoomInButton_->add_css_class("flat");
+  zoomInButton_->set_tooltip_text("Zoom in (Ctrl++)");
+  zoomInButton_->signal_clicked().connect(
+      sigc::mem_fun(*this, &MainWindow::zoomIn));
+
+  zoomStepRow->append(*zoomOutButton_);
+  zoomStepRow->append(*zoomPercentLabel_);
+  zoomStepRow->append(*zoomInButton_);
+
+  auto* zoomSeparator =
+      Gtk::make_managed<Gtk::Separator>(Gtk::Orientation::HORIZONTAL);
+
+  fitPageButton_ = Gtk::make_managed<Gtk::ToggleButton>("Fit to Page");
+  fitPageButton_->add_css_class("flat");
+  fitPageButton_->set_tooltip_text("Fit to Page (Ctrl+0)");
+  fitPageButton_->signal_toggled().connect([this]() {
+    if (updatingZoomUi_) {
+      return;
+    }
+    setZoomMode(pdf::ZoomMode::FitPage);
+  });
+
+  fitWidthButton_ = Gtk::make_managed<Gtk::ToggleButton>("Fit to Width");
+  fitWidthButton_->add_css_class("flat");
+  fitWidthButton_->set_tooltip_text("Fit to Width (Ctrl+1)");
+  fitWidthButton_->signal_toggled().connect([this]() {
+    if (updatingZoomUi_) {
+      return;
+    }
+    setZoomMode(pdf::ZoomMode::FitWidth);
+  });
+
+  zoomPopoverBox->append(*zoomStepRow);
+  zoomPopoverBox->append(*zoomSeparator);
+  zoomPopoverBox->append(*fitPageButton_);
+  zoomPopoverBox->append(*fitWidthButton_);
+  zoomPopover->set_child(*zoomPopoverBox);
+  zoomMenuButton_->set_popover(*zoomPopover);
+
+  adw_header_bar_pack_start(ADW_HEADER_BAR(headerBar),
+                            GTK_WIDGET(zoomMenuButton_->gobj()));
+
   navBox_ = Gtk::make_managed<Gtk::Box>(Gtk::Orientation::HORIZONTAL, 6);
   navBox_->set_visible(false);
 
@@ -179,10 +252,26 @@ MainWindow::MainWindow(Gtk::Application& app,
   }
 
   auto* viewerOverlay = Gtk::make_managed<Gtk::Overlay>();
+  viewerScrolled_ = Gtk::make_managed<Gtk::ScrolledWindow>();
+  viewerScrolled_->set_policy(Gtk::PolicyType::AUTOMATIC,
+                              Gtk::PolicyType::AUTOMATIC);
   pdfView_ =
       Gtk::make_managed<PdfView>(documentState_, annotations_, *pdfRenderer_);
+  pdfView_->setViewportWidget(viewerScrolled_);
   pdfView_->setOnAnnotationsChanged([this]() { updateAnnotationUi(); });
-  viewerOverlay->set_child(*pdfView_);
+  viewerScrolled_->set_child(*pdfView_);
+  viewerOverlay->set_child(*viewerScrolled_);
+
+  auto onViewportChanged = [this]() {
+    pdfView_->onViewportResized();
+    updateZoomUi();
+  };
+  if (auto hadj = viewerScrolled_->get_hadjustment()) {
+    hadj->signal_changed().connect(onViewportChanged);
+  }
+  if (auto vadj = viewerScrolled_->get_vadjustment()) {
+    vadj->signal_changed().connect(onViewportChanged);
+  }
 
   auto* toolBar = Gtk::make_managed<Gtk::Box>(Gtk::Orientation::HORIZONTAL, 4);
   toolBar->set_halign(Gtk::Align::CENTER);
@@ -246,6 +335,7 @@ MainWindow::MainWindow(Gtk::Application& app,
   toolBar->append(*undoButton_);
   toolBar->append(*redoButton_);
   updateAnnotationUi();
+  updateZoomUi();
   viewerOverlay->add_overlay(*toolBar);
 
   stack_->add(*viewerOverlay, "viewer");
@@ -296,9 +386,12 @@ void MainWindow::openScore(const core::ScoreEntry& entry) {
   adw_window_title_set_title(titleWidget_, entry.fileName.c_str());
   adw_window_title_set_subtitle(titleWidget_, "Loading...");
   backButton_->set_visible(true);
+  zoomMenuButton_->set_visible(true);
   navBox_->set_visible(true);
   updateNavigationUi();
   updateAnnotationUi();
+  updateZoomUi();
+  resetScrollPosition();
 
   stack_->set_visible_child("viewer");
   pdfRenderer_->openDocument(entry.filePath);
@@ -309,11 +402,14 @@ void MainWindow::showLibrary() {
   annotations_.clear();
   documentState_.clear();
   pdfRenderer_->closeDocument();
+  pdfView_->updateContentSize();
   pdfView_->queue_draw();
 
   backButton_->set_visible(false);
+  zoomMenuButton_->set_visible(false);
   navBox_->set_visible(false);
   updateAnnotationUi();
+  updateZoomUi();
   adw_window_title_set_title(titleWidget_, "Sheetah");
   adw_window_title_set_subtitle(titleWidget_, scoresPath_.string().c_str());
   stack_->set_visible_child("library");
@@ -328,6 +424,9 @@ void MainWindow::goPrevPage() {
     return;
   }
   updateNavigationUi();
+  updateZoomUi();
+  pdfView_->updateContentSize();
+  resetScrollPosition();
   pdfView_->requestCurrentRender();
   pdfView_->queue_draw();
 }
@@ -341,6 +440,9 @@ void MainWindow::goNextPage() {
     return;
   }
   updateNavigationUi();
+  updateZoomUi();
+  pdfView_->updateContentSize();
+  resetScrollPosition();
   pdfView_->requestCurrentRender();
   pdfView_->queue_draw();
 }
@@ -377,6 +479,46 @@ void MainWindow::redo() {
   updateAnnotationUi();
 }
 
+void MainWindow::zoomIn() {
+  if (!isViewerActive() || !documentState_.hasDocument()) {
+    return;
+  }
+  pdfView_->finishActiveStroke();
+  pdfView_->zoomIn();
+  updateZoomUi();
+}
+
+void MainWindow::zoomOut() {
+  if (!isViewerActive() || !documentState_.hasDocument()) {
+    return;
+  }
+  pdfView_->finishActiveStroke();
+  pdfView_->zoomOut();
+  updateZoomUi();
+}
+
+void MainWindow::setZoomMode(pdf::ZoomMode mode) {
+  if (!isViewerActive() || !documentState_.hasDocument()) {
+    updateZoomUi();
+    return;
+  }
+  pdfView_->finishActiveStroke();
+  pdfView_->setZoomMode(mode);
+  updateZoomUi();
+}
+
+void MainWindow::resetScrollPosition() {
+  if (viewerScrolled_ == nullptr) {
+    return;
+  }
+  if (auto vadj = viewerScrolled_->get_vadjustment()) {
+    vadj->set_value(0.0);
+  }
+  if (auto hadj = viewerScrolled_->get_hadjustment()) {
+    hadj->set_value(0.0);
+  }
+}
+
 void MainWindow::updateNavigationUi() {
   if (!documentState_.hasDocument()) {
     pageLabel_->set_text("Page 0 / 0");
@@ -402,6 +544,48 @@ void MainWindow::updateAnnotationUi() {
   }
 }
 
+void MainWindow::updateZoomUi() {
+  if (zoomMenuButton_ == nullptr || pdfView_ == nullptr) {
+    return;
+  }
+
+  const pdf::ZoomMode mode = pdfView_->zoomMode();
+  const int percent = pdfView_->effectiveZoomPercent();
+  const std::string percentText = std::to_string(percent) + "%";
+
+  if (mode == pdf::ZoomMode::FitPage) {
+    zoomMenuButton_->set_label("Fit Page");
+  } else if (mode == pdf::ZoomMode::FitWidth) {
+    zoomMenuButton_->set_label("Fit Width");
+  } else {
+    zoomMenuButton_->set_label(percentText);
+  }
+
+  if (zoomPercentLabel_ != nullptr) {
+    zoomPercentLabel_->set_text(percentText);
+  }
+
+  const bool hasDoc = documentState_.hasDocument();
+  zoomMenuButton_->set_sensitive(hasDoc);
+  if (zoomInButton_ != nullptr) {
+    zoomInButton_->set_sensitive(hasDoc && pdfView_->canZoomIn());
+  }
+  if (zoomOutButton_ != nullptr) {
+    zoomOutButton_->set_sensitive(hasDoc && pdfView_->canZoomOut());
+  }
+
+  updatingZoomUi_ = true;
+  if (fitPageButton_ != nullptr) {
+    fitPageButton_->set_active(mode == pdf::ZoomMode::FitPage);
+    fitPageButton_->set_sensitive(hasDoc);
+  }
+  if (fitWidthButton_ != nullptr) {
+    fitWidthButton_->set_active(mode == pdf::ZoomMode::FitWidth);
+    fitWidthButton_->set_sensitive(hasDoc);
+  }
+  updatingZoomUi_ = false;
+}
+
 bool MainWindow::isViewerActive() const {
   return stack_ != nullptr && stack_->get_visible_child_name() == "viewer";
 }
@@ -413,7 +597,9 @@ void MainWindow::onDocumentOpened(bool ok,
     annotations_.clear();
     documentState_.clear();
     navBox_->set_visible(false);
+    zoomMenuButton_->set_visible(false);
     updateAnnotationUi();
+    updateZoomUi();
     adw_window_title_set_subtitle(titleWidget_, "");
     adw_status_page_set_description(
         errorPage_,
@@ -424,9 +610,13 @@ void MainWindow::onDocumentOpened(bool ok,
 
   documentState_.setPages(std::move(pageSizes));
   adw_window_title_set_subtitle(titleWidget_, "");
+  zoomMenuButton_->set_visible(true);
   navBox_->set_visible(true);
   updateNavigationUi();
   stack_->set_visible_child("viewer");
+  pdfView_->updateContentSize();
+  updateZoomUi();
+  resetScrollPosition();
   pdfView_->requestCurrentRender();
   pdfView_->queue_draw();
 }
@@ -465,6 +655,24 @@ bool MainWindow::onKeyPressed(guint keyval,
     }
     if ((keyval == GDK_KEY_y || keyval == GDK_KEY_Y) && !hasShift) {
       redo();
+      return true;
+    }
+    if (keyval == GDK_KEY_plus || keyval == GDK_KEY_equal ||
+        keyval == GDK_KEY_KP_Add) {
+      zoomIn();
+      return true;
+    }
+    if (keyval == GDK_KEY_minus || keyval == GDK_KEY_underscore ||
+        keyval == GDK_KEY_KP_Subtract) {
+      zoomOut();
+      return true;
+    }
+    if ((keyval == GDK_KEY_0 || keyval == GDK_KEY_KP_0) && !hasShift) {
+      setZoomMode(pdf::ZoomMode::FitPage);
+      return true;
+    }
+    if ((keyval == GDK_KEY_1 || keyval == GDK_KEY_KP_1) && !hasShift) {
+      setZoomMode(pdf::ZoomMode::FitWidth);
       return true;
     }
   }

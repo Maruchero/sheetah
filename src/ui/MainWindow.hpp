@@ -43,8 +43,13 @@ class MainWindow {
   void goNextPage();
   void undo();
   void redo();
+  void zoomIn();
+  void zoomOut();
+  void setZoomMode(pdf::ZoomMode mode);
+  void resetScrollPosition();
   void updateNavigationUi();
   void updateAnnotationUi();
+  void updateZoomUi();
   [[nodiscard]] bool isViewerActive() const;
 
   void onDocumentOpened(bool ok, std::vector<core::PageSizePt> pageSizes);
@@ -61,7 +66,14 @@ class MainWindow {
   AdwWindowTitle* titleWidget_ = nullptr;
   AdwStatusPage* errorPage_ = nullptr;
   Gtk::Stack* stack_ = nullptr;
+  bool updatingZoomUi_ = false;
   Gtk::Button* backButton_ = nullptr;
+  Gtk::MenuButton* zoomMenuButton_ = nullptr;
+  Gtk::Button* zoomOutButton_ = nullptr;
+  Gtk::Button* zoomInButton_ = nullptr;
+  Gtk::Label* zoomPercentLabel_ = nullptr;
+  Gtk::ToggleButton* fitPageButton_ = nullptr;
+  Gtk::ToggleButton* fitWidthButton_ = nullptr;
   Gtk::Box* navBox_ = nullptr;
   Gtk::Button* prevButton_ = nullptr;
   Gtk::Button* nextButton_ = nullptr;
@@ -70,6 +82,7 @@ class MainWindow {
   Gtk::ToggleButton* eraserButton_ = nullptr;
   Gtk::Button* undoButton_ = nullptr;
   Gtk::Button* redoButton_ = nullptr;
+  Gtk::ScrolledWindow* viewerScrolled_ = nullptr;
   PdfView* pdfView_ = nullptr;
 };
 

@@ -11,32 +11,68 @@
 
 namespace sheetah::pdf {
 
+double computePageDisplayScale(core::PageSizePt pageSize,
+                               int availWidth,
+                               int availHeight,
+                               ZoomMode zoomMode,
+                               double zoomFactor) noexcept {
+  if (!pageSize.isValid() || availWidth <= 0 || availHeight <= 0) {
+    return 0.0;
+  }
+
+  const double widthScale = static_cast<double>(availWidth) / pageSize.width;
+  const double heightScale = static_cast<double>(availHeight) / pageSize.height;
+  const double fitPageScale = std::min(widthScale, heightScale);
+
+  switch (zoomMode) {
+    case ZoomMode::FitPage:
+      return fitPageScale;
+    case ZoomMode::FitWidth:
+      return widthScale;
+    case ZoomMode::Custom:
+      return fitPageScale * std::max(0.1, zoomFactor);
+  }
+  return fitPageScale;
+}
+
+int zoomFactorToKey(double zoomFactor) noexcept {
+  return static_cast<int>(std::lround(zoomFactor * 1000.0));
+}
+
 namespace {
+
+constexpr int kMaxSurfaceDimPx = 8192;
 
 std::shared_ptr<cairo_surface_t> renderPopplerPage(PopplerDocument* doc,
                                                    std::size_t pageIndex,
                                                    core::PageSizePt pageSize,
                                                    int availW,
                                                    int availH,
+                                                   ZoomMode zoomMode,
+                                                   double zoomFactor,
                                                    int scaleFactor,
                                                    double& outLogicalW,
                                                    double& outLogicalH) {
-  if (doc == nullptr || !pageSize.isValid() || availW <= 0 || availH <= 0) {
+  const double displayScale = computePageDisplayScale(
+      pageSize, availW, availH, zoomMode, zoomFactor);
+  if (doc == nullptr || displayScale <= 0.0) {
     return nullptr;
   }
 
-  const double fitScale = std::min(static_cast<double>(availW) / pageSize.width,
-                                   static_cast<double>(availH) / pageSize.height);
-  if (fitScale <= 0.0) {
-    return nullptr;
+  outLogicalW = pageSize.width * displayScale;
+  outLogicalH = pageSize.height * displayScale;
+
+  double bufferScale = static_cast<double>(scaleFactor);
+  const double maxRawDim =
+      std::max(outLogicalW * bufferScale, outLogicalH * bufferScale);
+  if (maxRawDim > static_cast<double>(kMaxSurfaceDimPx)) {
+    bufferScale *= static_cast<double>(kMaxSurfaceDimPx) / maxRawDim;
   }
 
-  outLogicalW = pageSize.width * fitScale;
-  outLogicalH = pageSize.height * fitScale;
   const int pixelW =
-      std::max(1, static_cast<int>(std::lround(outLogicalW * scaleFactor)));
+      std::max(1, static_cast<int>(std::lround(outLogicalW * bufferScale)));
   const int pixelH =
-      std::max(1, static_cast<int>(std::lround(outLogicalH * scaleFactor)));
+      std::max(1, static_cast<int>(std::lround(outLogicalH * bufferScale)));
 
   PopplerPage* page =
       poppler_document_get_page(doc, static_cast<int>(pageIndex));
@@ -52,13 +88,14 @@ std::shared_ptr<cairo_surface_t> renderPopplerPage(PopplerDocument* doc,
     return nullptr;
   }
 
-  cairo_surface_set_device_scale(rawSurface, static_cast<double>(scaleFactor),
-                                 static_cast<double>(scaleFactor));
+  cairo_surface_set_device_scale(
+      rawSurface, static_cast<double>(pixelW) / outLogicalW,
+      static_cast<double>(pixelH) / outLogicalH);
 
   cairo_t* cr = cairo_create(rawSurface);
   cairo_set_source_rgb(cr, 1.0, 1.0, 1.0);
   cairo_paint(cr);
-  cairo_scale(cr, fitScale, fitScale);
+  cairo_scale(cr, displayScale, displayScale);
   poppler_page_render(page, cr);
   cairo_destroy(cr);
   cairo_surface_flush(rawSurface);
@@ -128,23 +165,30 @@ void PdfRenderer::closeDocument() {
 void PdfRenderer::requestRender(std::size_t currentPage,
                                 int availWidth,
                                 int availHeight,
+                                ZoomMode zoomMode,
+                                double zoomFactor,
                                 int scaleFactor) {
   if (availWidth <= 0 || availHeight <= 0) {
     return;
   }
 
   const int clampedScale = std::max(1, scaleFactor);
+  const int zoomKey = zoomFactorToKey(zoomFactor);
   bool shouldNotify = false;
   {
     std::lock_guard lock(mutex_);
     const bool changed =
         !hasDesiredViewport_ || desiredPage_ != currentPage ||
         desiredAvailW_ != availWidth || desiredAvailH_ != availHeight ||
+        desiredZoomMode_ != zoomMode || desiredZoomKey_ != zoomKey ||
         desiredScaleFactor_ != clampedScale;
 
     desiredPage_ = currentPage;
     desiredAvailW_ = availWidth;
     desiredAvailH_ = availHeight;
+    desiredZoomMode_ = zoomMode;
+    desiredZoomFactor_ = zoomFactor;
+    desiredZoomKey_ = zoomKey;
     desiredScaleFactor_ = clampedScale;
     hasDesiredViewport_ = true;
 
@@ -154,7 +198,8 @@ void PdfRenderer::requestRender(std::size_t currentPage,
     const auto it = cache_.find(currentPage);
     const bool currentMissing =
         it == cache_.end() ||
-        !it->second.matches(generation_, availWidth, availHeight, clampedScale);
+        !it->second.matches(generation_, availWidth, availHeight, zoomMode,
+                            zoomKey, clampedScale);
     shouldNotify = changed || currentMissing;
   }
 
@@ -191,6 +236,8 @@ std::optional<std::size_t> PdfRenderer::pickNextPageLocked(
     std::uint64_t gen,
     int availW,
     int availH,
+    ZoomMode zoomMode,
+    int zoomKey,
     int scaleFactor) const {
   if (pageCount == 0 || currentPage >= pageCount) {
     return std::nullopt;
@@ -199,7 +246,8 @@ std::optional<std::size_t> PdfRenderer::pickNextPageLocked(
   const auto needsRender = [&](std::size_t pageIndex) {
     const auto it = cache_.find(pageIndex);
     return it == cache_.end() ||
-           !it->second.matches(gen, availW, availH, scaleFactor);
+           !it->second.matches(gen, availW, availH, zoomMode, zoomKey,
+                               scaleFactor);
   };
 
   if (needsRender(currentPage)) {
@@ -250,6 +298,9 @@ void PdfRenderer::workerLoop() {
     std::uint64_t targetGen = 0;
     int availW = 0;
     int availH = 0;
+    ZoomMode zoomMode = ZoomMode::FitPage;
+    double zoomFactor = 1.0;
+    int zoomKey = 1000;
     int scaleFactor = 1;
 
     {
@@ -265,6 +316,7 @@ void PdfRenderer::workerLoop() {
         std::lock_guard cacheLock(cacheMutex_);
         return pickNextPageLocked(desiredPage_, pageSizes.size(), generation_,
                                   desiredAvailW_, desiredAvailH_,
+                                  desiredZoomMode_, desiredZoomKey_,
                                   desiredScaleFactor_)
             .has_value();
       });
@@ -285,12 +337,16 @@ void PdfRenderer::workerLoop() {
         std::lock_guard cacheLock(cacheMutex_);
         if (const auto next = pickNextPageLocked(
                 desiredPage_, pageSizes.size(), generation_, desiredAvailW_,
-                desiredAvailH_, desiredScaleFactor_)) {
+                desiredAvailH_, desiredZoomMode_, desiredZoomKey_,
+                desiredScaleFactor_)) {
           doRender = true;
           targetPage = *next;
           targetGen = generation_;
           availW = desiredAvailW_;
           availH = desiredAvailH_;
+          zoomMode = desiredZoomMode_;
+          zoomFactor = desiredZoomFactor_;
+          zoomKey = desiredZoomKey_;
           scaleFactor = desiredScaleFactor_;
         }
       }
@@ -359,9 +415,9 @@ void PdfRenderer::workerLoop() {
       const core::PageSizePt pageSize = pageSizes[targetPage];
       double logicalW = 0.0;
       double logicalH = 0.0;
-      auto surface =
-          renderPopplerPage(doc, targetPage, pageSize, availW, availH,
-                            scaleFactor, logicalW, logicalH);
+      auto surface = renderPopplerPage(doc, targetPage, pageSize, availW,
+                                       availH, zoomMode, zoomFactor,
+                                       scaleFactor, logicalW, logicalH);
 
       bool published = false;
       {
@@ -370,6 +426,7 @@ void PdfRenderer::workerLoop() {
             generation_ == targetGen) {
           const bool currentMatches =
               desiredAvailW_ == availW && desiredAvailH_ == availH &&
+              desiredZoomMode_ == zoomMode && desiredZoomKey_ == zoomKey &&
               desiredScaleFactor_ == scaleFactor;
           const std::size_t dist = targetPage > desiredPage_
                                        ? targetPage - desiredPage_
@@ -384,6 +441,8 @@ void PdfRenderer::workerLoop() {
                   .generation = targetGen,
                   .availWidth = availW,
                   .availHeight = availH,
+                  .zoomMode = zoomMode,
+                  .zoomKey = zoomKey,
                   .scaleFactor = scaleFactor,
                   .logicalWidth = logicalW,
                   .logicalHeight = logicalH,

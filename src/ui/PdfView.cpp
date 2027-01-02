@@ -306,21 +306,162 @@ void PdfView::updateCursor() {
   }
 }
 
+void PdfView::setViewportWidget(Gtk::Widget* viewport) {
+  viewportWidget_ = viewport;
+}
+
+void PdfView::onViewportResized() {
+  if (viewportWidget_ == nullptr) {
+    return;
+  }
+  const int vpW = viewportWidget_->get_width();
+  const int vpH = viewportWidget_->get_height();
+  if (vpW <= 0 || vpH <= 0) {
+    return;
+  }
+  if (vpW == lastViewportW_ && vpH == lastViewportH_) {
+    return;
+  }
+  lastViewportW_ = vpW;
+  lastViewportH_ = vpH;
+  updateContentSize();
+  requestCurrentRender();
+  queue_draw();
+}
+
+void PdfView::setZoomMode(pdf::ZoomMode mode) {
+  zoomMode_ = mode;
+  if (mode == pdf::ZoomMode::FitPage) {
+    zoomFactor_ = 1.0;
+  }
+  updateContentSize();
+  requestCurrentRender();
+  queue_draw();
+}
+
+void PdfView::zoomIn() {
+  const double current = effectiveZoomFactor();
+  zoomMode_ = pdf::ZoomMode::Custom;
+  zoomFactor_ = std::min(kMaxZoomFactor, current * kZoomStep);
+  updateContentSize();
+  requestCurrentRender();
+  queue_draw();
+}
+
+void PdfView::zoomOut() {
+  const double current = effectiveZoomFactor();
+  zoomMode_ = pdf::ZoomMode::Custom;
+  zoomFactor_ = std::max(kMinZoomFactor, current / kZoomStep);
+  updateContentSize();
+  requestCurrentRender();
+  queue_draw();
+}
+
+pdf::ZoomMode PdfView::zoomMode() const noexcept {
+  return zoomMode_;
+}
+
+std::pair<int, int> PdfView::viewportAvailSize(int fallbackW,
+                                               int fallbackH) const {
+  int vpW = fallbackW;
+  int vpH = fallbackH;
+  if (viewportWidget_ != nullptr && viewportWidget_->get_width() > 0 &&
+      viewportWidget_->get_height() > 0) {
+    vpW = viewportWidget_->get_width();
+    vpH = viewportWidget_->get_height();
+  }
+  return {std::max(1, vpW - 2 * kPagePaddingPx),
+          std::max(1, vpH - 2 * kPagePaddingPx)};
+}
+
+double PdfView::effectiveZoomFactor() const {
+  if (zoomMode_ == pdf::ZoomMode::Custom) {
+    return zoomFactor_;
+  }
+  if (zoomMode_ == pdf::ZoomMode::FitPage || !documentState_.hasDocument()) {
+    return 1.0;
+  }
+
+  const auto pageSizeOpt = documentState_.currentPageSize();
+  if (!pageSizeOpt || !pageSizeOpt->isValid()) {
+    return 1.0;
+  }
+
+  const auto [availW, availH] = viewportAvailSize(get_width(), get_height());
+  const double fitPageScale = pdf::computePageDisplayScale(
+      *pageSizeOpt, availW, availH, pdf::ZoomMode::FitPage, 1.0);
+  const double activeScale = pdf::computePageDisplayScale(
+      *pageSizeOpt, availW, availH, zoomMode_, zoomFactor_);
+  if (fitPageScale <= 0.0) {
+    return 1.0;
+  }
+  return activeScale / fitPageScale;
+}
+
+int PdfView::effectiveZoomPercent() const {
+  return static_cast<int>(std::lround(effectiveZoomFactor() * 100.0));
+}
+
+bool PdfView::canZoomIn() const {
+  return effectiveZoomFactor() < kMaxZoomFactor - 1e-3;
+}
+
+bool PdfView::canZoomOut() const {
+  return effectiveZoomFactor() > kMinZoomFactor + 1e-3;
+}
+
+void PdfView::updateContentSize() {
+  if (!documentState_.hasDocument() || zoomMode_ == pdf::ZoomMode::FitPage) {
+    set_content_width(0);
+    set_content_height(0);
+    return;
+  }
+
+  const auto pageSizeOpt = documentState_.currentPageSize();
+  if (!pageSizeOpt || !pageSizeOpt->isValid()) {
+    return;
+  }
+
+  const auto [availW, availH] = viewportAvailSize(get_width(), get_height());
+  const double displayScale = pdf::computePageDisplayScale(
+      *pageSizeOpt, availW, availH, zoomMode_, zoomFactor_);
+  if (displayScale <= 0.0) {
+    return;
+  }
+
+  const int reqW =
+      static_cast<int>(std::ceil(pageSizeOpt->width * displayScale)) +
+      2 * kPagePaddingPx;
+  const int reqH =
+      static_cast<int>(std::ceil(pageSizeOpt->height * displayScale)) +
+      2 * kPagePaddingPx;
+
+  set_content_width(zoomMode_ == pdf::ZoomMode::FitWidth ? 0 : reqW);
+  set_content_height(reqH);
+}
+
 void PdfView::requestCurrentRender() {
   if (!documentState_.hasDocument()) {
     return;
   }
 
-  const int width = get_width();
-  const int height = get_height();
-  if (width <= 0 || height <= 0) {
+  const int fallbackW = get_width();
+  const int fallbackH = get_height();
+  int vpW = fallbackW;
+  int vpH = fallbackH;
+  if (viewportWidget_ != nullptr && viewportWidget_->get_width() > 0 &&
+      viewportWidget_->get_height() > 0) {
+    vpW = viewportWidget_->get_width();
+    vpH = viewportWidget_->get_height();
+  }
+  if (vpW <= 0 || vpH <= 0) {
     return;
   }
 
-  const int availW = std::max(1, width - 2 * kPagePaddingPx);
-  const int availH = std::max(1, height - 2 * kPagePaddingPx);
+  const int availW = std::max(1, vpW - 2 * kPagePaddingPx);
+  const int availH = std::max(1, vpH - 2 * kPagePaddingPx);
   renderer_.requestRender(documentState_.currentPageIndex(), availW, availH,
-                          get_scale_factor());
+                          zoomMode_, zoomFactor_, get_scale_factor());
   if (tool_ == AnnotationTool::Eraser) {
     updateCursor();
   }
@@ -374,11 +515,9 @@ std::optional<PdfView::PageRect> PdfView::computePageRect(int width,
     return std::nullopt;
   }
 
-  const int availW = std::max(1, width - 2 * kPagePaddingPx);
-  const int availH = std::max(1, height - 2 * kPagePaddingPx);
-  const double fitScale =
-      std::min(static_cast<double>(availW) / pageSizeOpt->width,
-               static_cast<double>(availH) / pageSizeOpt->height);
+  const auto [availW, availH] = viewportAvailSize(width, height);
+  const double fitScale = pdf::computePageDisplayScale(
+      *pageSizeOpt, availW, availH, zoomMode_, zoomFactor_);
   if (fitScale <= 0.0) {
     return std::nullopt;
   }
@@ -435,12 +574,14 @@ void PdfView::onDraw(const Cairo::RefPtr<Cairo::Context>& cr,
 
   const std::size_t currentPage = documentState_.currentPageIndex();
   const int scaleFactor = std::max(1, get_scale_factor());
+  const int zoomKey = pdf::zoomFactorToKey(zoomFactor_);
   const auto cached = renderer_.cachedPage(currentPage);
 
   if (!cached || cached->availWidth != rect.availW ||
-      cached->availHeight != rect.availH ||
-      cached->scaleFactor != scaleFactor) {
-    renderer_.requestRender(currentPage, rect.availW, rect.availH, scaleFactor);
+      cached->availHeight != rect.availH || cached->zoomMode != zoomMode_ ||
+      cached->zoomKey != zoomKey || cached->scaleFactor != scaleFactor) {
+    renderer_.requestRender(currentPage, rect.availW, rect.availH, zoomMode_,
+                            zoomFactor_, scaleFactor);
   }
 
   if (cached && cached->surface && cached->logicalWidth > 0.0 &&
