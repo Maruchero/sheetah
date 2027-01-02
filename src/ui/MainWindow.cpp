@@ -47,7 +47,7 @@ MainWindow::MainWindow(Gtk::Application& app,
                             GTK_WIDGET(backButton_->gobj()));
 
   zoomMenuButton_ = Gtk::make_managed<Gtk::MenuButton>();
-  zoomMenuButton_->set_label("Fit Page");
+  zoomMenuButton_->set_label("100%");
   zoomMenuButton_->set_tooltip_text("Zoom and fit mode");
   zoomMenuButton_->set_visible(false);
   zoomMenuButton_->add_css_class("numeric");
@@ -383,6 +383,7 @@ void MainWindow::openScore(const core::ScoreEntry& entry) {
   pdfView_->cancelActiveStroke();
   annotations_.clear();
   documentState_.clear();
+  pdfView_->setZoomMode(pdf::ZoomMode::FitPage);
   adw_window_title_set_title(titleWidget_, entry.fileName.c_str());
   adw_window_title_set_subtitle(titleWidget_, "Loading...");
   backButton_->set_visible(true);
@@ -552,14 +553,7 @@ void MainWindow::updateZoomUi() {
   const pdf::ZoomMode mode = pdfView_->zoomMode();
   const int percent = pdfView_->effectiveZoomPercent();
   const std::string percentText = std::to_string(percent) + "%";
-
-  if (mode == pdf::ZoomMode::FitPage) {
-    zoomMenuButton_->set_label("Fit Page");
-  } else if (mode == pdf::ZoomMode::FitWidth) {
-    zoomMenuButton_->set_label("Fit Width");
-  } else {
-    zoomMenuButton_->set_label(percentText);
-  }
+  zoomMenuButton_->set_label(percentText);
 
   if (zoomPercentLabel_ != nullptr) {
     zoomPercentLabel_->set_text(percentText);
