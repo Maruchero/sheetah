@@ -26,6 +26,12 @@ struct Stroke {
   std::vector<PointPt> points;
 };
 
+/// Result of an undo or redo operation, including the affected area center.
+struct HistoryChange {
+  std::size_t pageIndex = 0;
+  std::optional<PointPt> focusPoint;
+};
+
 /// Stores freehand annotation strokes per 0-based page index with undo/redo history.
 class DocumentAnnotations {
  public:
@@ -38,8 +44,8 @@ class DocumentAnnotations {
 
   [[nodiscard]] bool canUndo() const noexcept;
   [[nodiscard]] bool canRedo() const noexcept;
-  std::optional<std::size_t> undo();
-  std::optional<std::size_t> redo();
+  std::optional<HistoryChange> undo();
+  std::optional<HistoryChange> redo();
 
   void clear() noexcept;
 

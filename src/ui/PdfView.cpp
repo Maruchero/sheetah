@@ -550,6 +550,18 @@ core::PointPt PdfView::widgetToPagePoint(double widgetX,
   };
 }
 
+std::optional<std::pair<double, double>> PdfView::pagePointToWidget(
+    core::PointPt pt) const {
+  const auto rectOpt = computePageRect(get_width(), get_height());
+  if (!rectOpt) {
+    return std::nullopt;
+  }
+  return std::pair<double, double>{
+      rectOpt->drawX + pt.x * rectOpt->fitScale,
+      rectOpt->drawY + pt.y * rectOpt->fitScale,
+  };
+}
+
 void PdfView::onResize(int width, int height) {
   (void)width;
   (void)height;

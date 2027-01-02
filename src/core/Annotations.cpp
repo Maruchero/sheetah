@@ -51,6 +51,37 @@ bool strokeIntersectsCircle(const Stroke& stroke,
   return false;
 }
 
+std::optional<PointPt> computeFocusPoint(const auto& records) noexcept {
+  bool hasPoint = false;
+  double minX = 0.0;
+  double maxX = 0.0;
+  double minY = 0.0;
+  double maxY = 0.0;
+
+  for (const auto& rec : records) {
+    for (const PointPt& pt : rec.stroke.points) {
+      if (!hasPoint) {
+        minX = maxX = pt.x;
+        minY = maxY = pt.y;
+        hasPoint = true;
+      } else {
+        minX = std::min(minX, pt.x);
+        maxX = std::max(maxX, pt.x);
+        minY = std::min(minY, pt.y);
+        maxY = std::max(maxY, pt.y);
+      }
+    }
+  }
+
+  if (!hasPoint) {
+    return std::nullopt;
+  }
+  return PointPt{
+      .x = 0.5 * (minX + maxX),
+      .y = 0.5 * (minY + maxY),
+  };
+}
+
 }  // namespace
 
 void DocumentAnnotations::addStroke(std::size_t pageIndex, Stroke stroke) {
@@ -161,7 +192,7 @@ bool DocumentAnnotations::canRedo() const noexcept {
   return !redoStack_.empty();
 }
 
-std::optional<std::size_t> DocumentAnnotations::undo() {
+std::optional<HistoryChange> DocumentAnnotations::undo() {
   if (inEraseBatch_) {
     endEraseBatch();
   }
@@ -191,12 +222,15 @@ std::optional<std::size_t> DocumentAnnotations::undo() {
     pageStrokes_.erase(entry.pageIndex);
   }
 
-  const std::size_t pageIndex = entry.pageIndex;
+  const HistoryChange change{
+      .pageIndex = entry.pageIndex,
+      .focusPoint = computeFocusPoint(entry.records),
+  };
   redoStack_.push_back(std::move(entry));
-  return pageIndex;
+  return change;
 }
 
-std::optional<std::size_t> DocumentAnnotations::redo() {
+std::optional<HistoryChange> DocumentAnnotations::redo() {
   if (inEraseBatch_) {
     endEraseBatch();
   }
@@ -226,9 +260,12 @@ std::optional<std::size_t> DocumentAnnotations::redo() {
     pageStrokes_.erase(entry.pageIndex);
   }
 
-  const std::size_t pageIndex = entry.pageIndex;
+  const HistoryChange change{
+      .pageIndex = entry.pageIndex,
+      .focusPoint = computeFocusPoint(entry.records),
+  };
   undoStack_.push_back(std::move(entry));
-  return pageIndex;
+  return change;
 }
 
 void DocumentAnnotations::clear() noexcept {

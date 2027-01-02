@@ -43,6 +43,8 @@ class MainWindow {
   void goNextPage();
   void undo();
   void redo();
+  void applyHistoryChange(const std::optional<core::HistoryChange>& change);
+  void scrollPointIntoView(core::PointPt pt);
   void zoomIn();
   void zoomOut();
   void setZoomMode(pdf::ZoomMode mode);
@@ -69,6 +71,7 @@ class MainWindow {
   bool updatingZoomUi_ = false;
   Gtk::Button* backButton_ = nullptr;
   Gtk::MenuButton* zoomMenuButton_ = nullptr;
+  Gtk::Label* zoomButtonLabel_ = nullptr;
   Gtk::Button* zoomOutButton_ = nullptr;
   Gtk::Button* zoomInButton_ = nullptr;
   Gtk::Label* zoomPercentLabel_ = nullptr;

@@ -4,6 +4,7 @@
 
 #include <gdk/gdkkeysyms.h>
 
+#include <algorithm>
 #include <string>
 #include <utility>
 
@@ -47,10 +48,21 @@ MainWindow::MainWindow(Gtk::Application& app,
                             GTK_WIDGET(backButton_->gobj()));
 
   zoomMenuButton_ = Gtk::make_managed<Gtk::MenuButton>();
-  zoomMenuButton_->set_label("100%");
   zoomMenuButton_->set_tooltip_text("Zoom and fit mode");
   zoomMenuButton_->set_visible(false);
-  zoomMenuButton_->add_css_class("numeric");
+
+  auto* zoomButtonContent =
+      Gtk::make_managed<Gtk::Box>(Gtk::Orientation::HORIZONTAL, 4);
+  auto* zoomIcon = Gtk::make_managed<Gtk::Image>();
+  zoomIcon->set_from_icon_name("edit-find-symbolic");
+  zoomButtonLabel_ = Gtk::make_managed<Gtk::Label>("100%");
+  zoomButtonLabel_->add_css_class("numeric");
+  auto* zoomChevron = Gtk::make_managed<Gtk::Image>();
+  zoomChevron->set_from_icon_name("pan-down-symbolic");
+  zoomButtonContent->append(*zoomIcon);
+  zoomButtonContent->append(*zoomButtonLabel_);
+  zoomButtonContent->append(*zoomChevron);
+  zoomMenuButton_->set_child(*zoomButtonContent);
 
   auto* zoomPopover = Gtk::make_managed<Gtk::Popover>();
   auto* zoomPopoverBox =
@@ -453,14 +465,7 @@ void MainWindow::undo() {
     return;
   }
   pdfView_->finishActiveStroke();
-  if (const auto pageOpt = annotations_.undo()) {
-    if (*pageOpt != documentState_.currentPageIndex() &&
-        documentState_.goToPage(*pageOpt)) {
-      updateNavigationUi();
-      pdfView_->requestCurrentRender();
-    }
-    pdfView_->queue_draw();
-  }
+  applyHistoryChange(annotations_.undo());
   updateAnnotationUi();
 }
 
@@ -469,15 +474,67 @@ void MainWindow::redo() {
     return;
   }
   pdfView_->finishActiveStroke();
-  if (const auto pageOpt = annotations_.redo()) {
-    if (*pageOpt != documentState_.currentPageIndex() &&
-        documentState_.goToPage(*pageOpt)) {
-      updateNavigationUi();
-      pdfView_->requestCurrentRender();
-    }
-    pdfView_->queue_draw();
-  }
+  applyHistoryChange(annotations_.redo());
   updateAnnotationUi();
+}
+
+void MainWindow::applyHistoryChange(
+    const std::optional<core::HistoryChange>& change) {
+  if (!change) {
+    return;
+  }
+
+  bool pageChanged = false;
+  if (change->pageIndex != documentState_.currentPageIndex() &&
+      documentState_.goToPage(change->pageIndex)) {
+    pageChanged = true;
+    updateNavigationUi();
+    updateZoomUi();
+    pdfView_->updateContentSize();
+    pdfView_->requestCurrentRender();
+  }
+  pdfView_->queue_draw();
+
+  if (change->focusPoint) {
+    const core::PointPt pt = *change->focusPoint;
+    if (pageChanged) {
+      Glib::signal_idle().connect_once([this, pt]() {
+        if (window_ != nullptr && isViewerActive()) {
+          scrollPointIntoView(pt);
+        }
+      });
+    } else {
+      scrollPointIntoView(pt);
+    }
+  }
+}
+
+void MainWindow::scrollPointIntoView(core::PointPt pt) {
+  if (viewerScrolled_ == nullptr || pdfView_ == nullptr) {
+    return;
+  }
+  const auto widgetPtOpt = pdfView_->pagePointToWidget(pt);
+  if (!widgetPtOpt) {
+    return;
+  }
+
+  auto ensureVisible = [](const Glib::RefPtr<Gtk::Adjustment>& adj,
+                          double pos) {
+    if (!adj) {
+      return;
+    }
+    const double pageSize = adj->get_page_size();
+    const double lower = adj->get_lower();
+    const double upper = adj->get_upper();
+    const double value = adj->get_value();
+    const double maxVal = std::max(lower, upper - pageSize);
+    if (pos < value || pos > value + pageSize) {
+      adj->set_value(std::clamp(pos - 0.5 * pageSize, lower, maxVal));
+    }
+  };
+
+  ensureVisible(viewerScrolled_->get_hadjustment(), widgetPtOpt->first);
+  ensureVisible(viewerScrolled_->get_vadjustment(), widgetPtOpt->second);
 }
 
 void MainWindow::zoomIn() {
@@ -553,7 +610,9 @@ void MainWindow::updateZoomUi() {
   const pdf::ZoomMode mode = pdfView_->zoomMode();
   const int percent = pdfView_->effectiveZoomPercent();
   const std::string percentText = std::to_string(percent) + "%";
-  zoomMenuButton_->set_label(percentText);
+  if (zoomButtonLabel_ != nullptr) {
+    zoomButtonLabel_->set_text(percentText);
+  }
 
   if (zoomPercentLabel_ != nullptr) {
     zoomPercentLabel_->set_text(percentText);

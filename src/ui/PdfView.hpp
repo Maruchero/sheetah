@@ -48,6 +48,8 @@ class PdfView : public Gtk::DrawingArea {
   void requestCurrentRender();
   void finishActiveStroke();
   void cancelActiveStroke();
+  [[nodiscard]] std::optional<std::pair<double, double>> pagePointToWidget(
+      core::PointPt pt) const;
 
  private:
   struct PageRect {
